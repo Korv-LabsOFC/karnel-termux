@@ -20,7 +20,9 @@ function normalizeModes(root) {
   // The git index is the source of truth for "should this file be
   // executable": the working tree cannot answer that question on shared
   // storage, where every mode is masked to 0660.
-  const executablePaths = new Set();
+  // Entry points must be executable in the tarball even if a transport
+  // (e.g. an API-based push) dropped their git mode to 100644.
+  const executablePaths = new Set(["karnel/bin/karnel", "install.sh"]);
   let haveIndex = false;
   try {
     const index = execFileSync("git", ["-C", packageRoot, "ls-files", "-s"], {

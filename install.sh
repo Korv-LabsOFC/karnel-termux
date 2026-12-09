@@ -285,7 +285,7 @@ clone_repo() {
 	# Dev mode only inside a real Karnel checkout: an unrelated git repo that
 	# merely contains a copy of install.sh must not become the installation.
 	if [[ "$script_dir" != "$KARNEL_REPO" ]] && git -C "$script_dir" rev-parse --is-inside-work-tree &>/dev/null \
-		&& [[ -x "$script_dir/karnel/bin/karnel" && -f "$script_dir/package.json" ]] \
+		&& [[ -f "$script_dir/karnel/bin/karnel" && -f "$script_dir/package.json" ]] \
 		&& grep -q '"name": "karnel-termux"' "$script_dir/package.json"; then
 		is_dev_install=1
 	fi
@@ -367,6 +367,9 @@ clone_repo() {
 			fi
 		fi
 
+		if [[ -f "$candidate_repo/karnel/bin/karnel" && ! -x "$candidate_repo/karnel/bin/karnel" ]]; then
+			chmod +x "$candidate_repo/karnel/bin/karnel" || return 1
+		fi
 		if [[ ! -x "$candidate_repo/karnel/bin/karnel" ]]; then
 			log_fail "Downloaded repository has no executable karnel/bin/karnel"
 			return 1
@@ -412,6 +415,10 @@ create_symlink() {
 	log_step 4 "Creating symlinks"
 
 	[[ -z "${PREFIX:-}" ]] && { log_fail "PREFIX is not set. Are you running in Termux?"; return 1; }
+	# Some transports drop the executable bit; restore it on our own binary.
+	if [[ -f "$KARNEL_REPO/karnel/bin/karnel" && ! -x "$KARNEL_REPO/karnel/bin/karnel" ]]; then
+		chmod +x "$KARNEL_REPO/karnel/bin/karnel" || return 1
+	fi
 	if [[ ! -x "$KARNEL_REPO/karnel/bin/karnel" ]]; then
 		log_fail "Karnel binary is missing or not executable: $KARNEL_REPO/karnel/bin/karnel"
 		return 1
