@@ -4,7 +4,7 @@ Terminal multiplexer for managing multiple sessions
 
 **Package:** tmux  
 **Author:** israel  
-**Repository:** https://github.com/karnel-termuxOFC/karnel-termux
+**Repository:** https://github.com/Korv-LabsOFC/karnel-termux
 **Official:** https://github.com/tmux/tmux  
 **Type:** Development tool (pkg)  
 **License:** ISC

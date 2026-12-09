@@ -73,7 +73,7 @@ If there is no `.codegraph/` directory, skip CodeGraph entirely — indexing is 
 4. Bump: `package.json`, `package-lock.json` (topo + `packages[""]`), `README.md` (linha 11 badge + linha 81 `version=`). Adicione `## X.Y.Z` no topo de `docs/CHANGELOG.md`.
 5. Commits separados: `fix: ...` para mudanças, `chore(release): X.Y.Z` para bump.
 6. `git tag -a vX.Y.Z -m "X.Y.Z"`
-7. Push: `git -c credential.helper= -c credential.username=x-access-token push "https://x-access-token:${PAT}@github.com/karnel-termuxOFC/karnel-termux.git" main --follow-tags`
+7. Push: `git -c credential.helper= -c credential.username=x-access-token push "https://x-access-token:${PAT}@github.com/Korv-LabsOFC/karnel-termux.git" main --follow-tags`
 8. `gh run list` → observe CI[main], CI[vX.Y.Z], Release, Publish Docs. `gh run view <id> --log-failed` para depurar.
 9. `npm view karnel-termux version` → confirme que é a nova.
 10. Site: 7 arquivos (`Layout.tsx`, `Home.tsx`, `KarnelDocs.tsx`, `KarnelPlugin.tsx`, `KarnelStats.tsx`, `Changelog.tsx`, `.github/workflows/ci.yml` com `ref: <sha> # vX.Y.Z`). Commits: `docs: sync site with karnel-termux vX.Y.Z`.
