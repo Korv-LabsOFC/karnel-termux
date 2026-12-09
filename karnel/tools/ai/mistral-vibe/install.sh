@@ -4,6 +4,7 @@ import "@/utils/log"
 import "@/utils/version"
 
 LOG_FILE="$KARNEL_CACHE/install_ai.log"
+MISTRAL_VIBE_MARKER="${KARNEL_DATA:-$HOME/.local/share/karnel-data}/mistral-vibe/.karnel-installed"
 
 _mistral_vibe_dependencies() {
   loading "Installing dependencies" _mistral_vibe_dependencies_impl
@@ -37,7 +38,8 @@ _mistral_vibe_dependencies_impl() {
     fi
   done
 
-  pip install --upgrade pip setuptools wheel &>>"$LOG_FILE"
+  # Do not upgrade pip/setuptools/wheel in the system Python as a side
+  # effect of installing one tool.
   return 0
 }
 
@@ -72,6 +74,7 @@ install_mistral_vibe() {
 
   _mistral_vibe_dependencies || return 1
   _install_mistral_vibe_pip || return 1
+  mkdir -p "$(dirname "$MISTRAL_VIBE_MARKER")" && : >"$MISTRAL_VIBE_MARKER"
 
   log_success "Mistral Vibe installed"
   return 0
@@ -82,10 +85,15 @@ uninstall_mistral_vibe() {
     log_info "Mistral Vibe is not installed"
     return 2
   fi
+  if [[ ! -f "$MISTRAL_VIBE_MARKER" ]]; then
+    log_warn "Mistral Vibe is not managed by Karnel; leaving it untouched"
+    return 2
+  fi
   log_info "Uninstalling Mistral Vibe..."
   mkdir -p "$(dirname "$LOG_FILE")"
 
   loading "Removing Mistral Vibe" _uninstall_mistral_vibe_impl || return 1
+  rm -f "$MISTRAL_VIBE_MARKER"
 
   log_success "Mistral Vibe uninstalled"
   return 0
@@ -104,6 +112,10 @@ update_mistral_vibe() {
 }
 
 _update_mistral_vibe_impl() {
+  if [[ ! -f "$MISTRAL_VIBE_MARKER" ]]; then
+    log_warn "Mistral Vibe is not managed by Karnel; leaving it untouched"
+    return 2
+  fi
   export ANDROID_API_LEVEL=24
   export GYP_DEFINES="android_ndk_path=''"
 
