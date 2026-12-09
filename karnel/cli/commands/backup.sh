@@ -98,6 +98,7 @@ backup_run() {
   _backup_release_output
   size=$(du -h "$file" | awk '{print $1}')
   log_success "Backup: $(basename "$file") ($size)"
+  log_warn "Archive is unencrypted and includes shell rc files, which may contain API keys set via 'karnel env'. Protect it as sensitive plaintext."
   log_success "Checksum (SHA256): ${checksum:0:16}...${checksum: -16}"
 
   if $cloud; then

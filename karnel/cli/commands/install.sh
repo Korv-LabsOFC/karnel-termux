@@ -294,12 +294,14 @@ _install_specific_tools() {
     _batch_tool_action "osint" "install" "${tools[@]}" || return 1
     ;;
   network)
+    log_warn "Network tools must only be used on systems and networks you own or are explicitly authorized to test."
     _batch_tool_action "network" "install" "${tools[@]}" || return 1
     ;;
   utils)
     _batch_tool_action "utils" "install" "${tools[@]}" || return 1
     ;;
   security)
+    log_warn "Security tools must only be used on systems and networks you own or are explicitly authorized to test."
     _batch_tool_action "security" "install" "${tools[@]}" || return 1
     ;;
   plugin|voice)

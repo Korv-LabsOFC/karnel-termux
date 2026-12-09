@@ -161,7 +161,7 @@ _install_omp_proot_impl() {
     proot-distro install ubuntu:24.04 &>>"$LOG_FILE"
   fi
   _omp_proot_ubuntu /bin/bash -c \
-    'apt-get update && apt-get upgrade -y && apt-get install -y curl ca-certificates tar' \
+    'apt-get update && apt-get install -y curl ca-certificates tar' \
     &>>"$LOG_FILE"
   local latest_version
   latest_version=$(_get_latest_omp_version_silent)

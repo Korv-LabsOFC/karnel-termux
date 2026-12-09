@@ -87,7 +87,7 @@ _install_opencode_proot_impl() {
   proot_install_ubuntu ubuntu:24.04
 
   proot_ubuntu /bin/bash -c \
-    'apt-get update && apt-get upgrade -y && apt-get install -y ca-certificates nodejs npm' \
+    'apt-get update && apt-get install -y ca-certificates nodejs npm' \
     &>>"$LOG_FILE"
 
   proot_ubuntu /bin/bash -c '

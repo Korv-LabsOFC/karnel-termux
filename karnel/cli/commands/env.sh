@@ -88,7 +88,9 @@ env_set() {
 
 	# Secrets stored in a shell rc are world-readable by default; tighten the
 	# file's permissions so other local users cannot read them.
-	if [[ "$key" =~ (SECRET|TOKEN|KEY|PASSWORD|PASSWD|API_|ACCESS|PRIVATE|CREDENTIAL) ]]; then
+	local key_upper
+	key_upper=$(printf '%s' "$key" | tr '[:lower:]' '[:upper:]')
+	if [[ "$key_upper" =~ (SECRET|TOKEN|KEY|PASSWORD|PASSWD|API|ACCESS|PRIVATE|CREDENTIAL|AUTH|JWT|SESSION|COOKIE) ]]; then
 		chmod go-rwx "$rc_file" 2>/dev/null || true
 	fi
 
@@ -194,7 +196,7 @@ env_ls() {
 		local v="${line#*=}"
 		local k_upper
 		k_upper=$(printf '%s' "$k" | tr '[:lower:]' '[:upper:]')
-		if [[ "$k_upper" == *SECRET* || "$k_upper" == *TOKEN* || "$k_upper" == *PASSWORD* || "$k_upper" == *API* || "$k_upper" == *KEY* || "$k_upper" == *CREDENTIAL* ]]; then
+		if [[ "$k_upper" =~ (SECRET|TOKEN|KEY|PASSWORD|PASSWD|API|ACCESS|PRIVATE|CREDENTIAL|AUTH|JWT|SESSION|COOKIE) ]]; then
 			if [[ -n "$v" ]]; then
 				v="${v:0:2}${D_DIM}•••••••${NC}"
 			fi

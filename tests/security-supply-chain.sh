@@ -151,8 +151,26 @@ assert_package_checker_rejects_secrets() (
   done
 )
 
+assert_no_unauthenticated_downloads_or_rootfs_upgrade() {
+  # Plain-HTTP downloads must be authenticated by a pinned checksum in the
+  # same file (zork), and installing one tool must never upgrade the whole
+  # shared proot Ubuntu rootfs.
+  local file
+  while IFS= read -r file; do
+    if grep -E 'curl[^|]*http://' "$ROOT_DIR/$file" | grep -vqE 'http://(127\.0\.0\.1|localhost)' && ! grep -q 'sha256' "$ROOT_DIR/$file"; then
+      printf 'FAIL: unauthenticated HTTP download in %s\n' "$file" >&2
+      return 1
+    fi
+  done < <(grep -rlE 'curl[^|]*http://' "$ROOT_DIR/karnel/tools" "$ROOT_DIR/karnel/modules" 2>/dev/null | sed "s|^$ROOT_DIR/||")
+  if grep -rq 'apt-get upgrade' "$ROOT_DIR/karnel/tools" "$ROOT_DIR/karnel/modules"; then
+    printf 'FAIL: apt-get upgrade of shared proot rootfs reintroduced\n' >&2
+    return 1
+  fi
+}
+
 assert_source_contracts
+assert_no_unauthenticated_downloads_or_rootfs_upgrade
 assert_supabase_rejects_bad_checksum
 assert_supabase_tracks_binary_ownership
 assert_package_checker_rejects_secrets
-printf 'Supply-chain security contracts: 4 passed\n'
+printf 'Supply-chain security contracts: 5 passed\n'

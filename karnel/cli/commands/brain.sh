@@ -325,7 +325,7 @@ brain_init() {
 	if gh repo view "$gh_user/$repo_name" &>/dev/null; then
 		log_info "Found existing brain repo: ${D_CYAN}$gh_user/$repo_name${D_NC}"
 		echo
-		read_confirm "Clone it to restore your memories?" confirm
+		read_confirm "Clone it to restore your memories?" confirm n
 		if [[ "$confirm" == "y" ]]; then
 			loading "Cloning repository..." gh repo clone "$gh_user/$repo_name" "$BRAIN_DIR"
 			log_success "Brain restored from GitHub"
@@ -339,7 +339,7 @@ brain_init() {
 	log_success "Local brain created: ${D_CYAN}$BRAIN_DIR${D_NC}"
 	echo
 
-	read_confirm "Create a private GitHub repo for your brain?" confirm
+	read_confirm "Create a private GitHub repo for your brain?" confirm n
 	if [[ "$confirm" != "y" ]]; then
 		log_info "Skipping GitHub setup. You can set it up later."
 		separator
@@ -351,6 +351,7 @@ brain_init() {
 		(
 			git -C "$BRAIN_DIR" init -b main &>/dev/null || exit 1
 			echo "# Karnel Brain" >"$BRAIN_DIR/README.md"
+			printf '.env\n.env.*\n*.key\n*.pem\ncredentials*\ntoken*\n' >"$BRAIN_DIR/.gitignore"
 			git -C "$BRAIN_DIR" add -A
 			git -C "$BRAIN_DIR" commit -m "init brain" &>/dev/null
 			git -C "$BRAIN_DIR" remote add origin "https://github.com/$gh_user/$repo_name.git"
@@ -941,6 +942,19 @@ brain_sync() {
 		list_item "Set up GitHub sync with: ${D_CYAN}karnel brain init${D_NC}"
 		separator
 		return 0
+	fi
+
+	# Fail closed if the brain repo stopped being private (or origin was
+	# repointed): memories must never sync to a public repository.
+	local origin_url visibility
+	origin_url=$(git -C "$BRAIN_DIR" remote get-url origin 2>/dev/null)
+	if [[ "$origin_url" == *github.com* ]] && command -v gh &>/dev/null; then
+		visibility=$(gh repo view "$origin_url" --json visibility --jq '.visibility' 2>/dev/null)
+		if [[ "$visibility" != "PRIVATE" ]]; then
+			log_error "Refusing to sync: brain repository is not private (visibility: ${visibility:-unknown})"
+			separator
+			return 1
+		fi
 	fi
 
 	local commit_msg="brain sync $(date +%Y-%m-%d_%H:%M)"

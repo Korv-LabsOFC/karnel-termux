@@ -760,9 +760,10 @@ backup created in the same second.
 - Selected `~/.config` application directories; `github-copilot`, `nvm`, `coc`, `Code`, and `yarn` are excluded, as are symbolic links and all `.env`, credential, auth, and token files matched by the backup filter
 - `$PREFIX/etc/apt/sources.list` only; files under `sources.list.d` and APT keys are not included
 
-Backups are gzip-compressed, not encrypted. API environment variables and SSH
-private keys are not exported, but copied application configuration can still
-contain credentials. Protect local and cloud copies as sensitive plaintext data.
+Backups are gzip-compressed, not encrypted. SSH private keys are not exported,
+but shell rc files are copied as-is, so API keys stored with `karnel env` are
+included, and copied application configuration can also contain credentials.
+Protect local and cloud copies as sensitive plaintext data.
 
 ### Options
 

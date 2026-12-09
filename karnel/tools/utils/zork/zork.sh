@@ -8,6 +8,13 @@ if [ ! -f "$ZORK_DIR/zork1.dat" ]; then
     rm -rf "$tmpdir"
     exit 1
   fi
+  # The download is plain HTTP; authenticate it against the same pinned
+  # SHA-256 the installer verifies (karnel/tools/utils/zork/install.sh).
+  if ! printf '%s  %s\n' "645027fb189ba8fd30daecca609e68e2bf2337b76e7b4f925ccf58778f3eac40" "$tmpdir/zork1.zip" | sha256sum -c - >/dev/null 2>&1; then
+    echo "Refusing Zork archive with unexpected checksum" >&2
+    rm -rf "$tmpdir"
+    exit 1
+  fi
   # Refuse archives with path-traversal or absolute-path members.
   if unzip -l "$tmpdir/zork1.zip" 2>/dev/null | awk 'NR>3{print $NF}' | grep -qE '\.\./|^\.\.?/|^/|[A-Za-z]:\\'; then
     echo "Refusing potentially unsafe Zork archive" >&2
