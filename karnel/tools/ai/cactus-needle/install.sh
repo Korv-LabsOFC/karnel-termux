@@ -305,6 +305,13 @@ uninstall_cactus_needle() {
     return 1
   fi
 
+  # .install-method is written only by Karnel install paths; without it
+  # this needle belongs to the user and must not be pip-uninstalled.
+  if [ ! -f "$CACTUS_NEEDLE_DATA_DIR/.install-method" ]; then
+    log_warn "Cactus Needle is not managed by Karnel; leaving it untouched"
+    return 2
+  fi
+
   confirm_remove_paths "Cactus Needle" \
     "$HOME/.cache/cactus-needle" \
     "$HOME/.cache/needle" \

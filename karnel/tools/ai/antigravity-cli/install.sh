@@ -266,24 +266,11 @@ uninstall_antigravity_cli() {
     return 0
   fi
 
-  _antigravity_proot_ubuntu /bin/bash -c \
-    'rm -f /root/.local/bin/agy /root/.local/bin/agy.va39 && rm -rf /root/.agy' \
-    &>>"$LOG_FILE"
-
-  local ubuntu_bashrc
-  ubuntu_bashrc="$(_antigravity_detect_ubuntu_root)/root/.bashrc"
-
-  if [ -f "$ubuntu_bashrc" ]; then
-    sed -i '/# antigravity-cli/d; /export PATH=\/root\/.local\/bin/d' "$ubuntu_bashrc"
-  fi
-
-  if rm -f "$PREFIX/bin/agy" &>>"$LOG_FILE"; then
-    log_success "Antigravity CLI (proot-distro) uninstalled"
-    return 0
-  else
-    log_error "Failed to uninstall Antigravity CLI"
-    return 1
-  fi
+  # No Karnel native payload: this agy was not installed by Karnel (it
+  # cannot create proot installs). Refuse, like update does, instead of
+  # deleting proot state and config it does not own.
+  log_warn "Antigravity CLI is not managed by Karnel; leaving it untouched"
+  return 2
 }
 
 update_antigravity_cli() {
