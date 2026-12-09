@@ -28,8 +28,8 @@ assert_source_contracts() {
   grep -qF 'package.get("sha256", "")' "$ROOT_DIR/karnel/tools/ai/kiro/install.sh"
   grep -qF 'OH_MY_ZSH_REF="b54a71977574cfcf659cc2f15a5e6422f17a8da7"' "$ROOT_DIR/karnel/modules/shell.sh"
   grep -qF 'mktemp -d' "$ROOT_DIR/karnel/modules/shell.sh"
-  grep -qF 'actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683' "$ROOT_DIR/.github/workflows/ci.yml"
-  grep -qF 'actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020' "$ROOT_DIR/.github/workflows/ci.yml"
+  grep -qF 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1' "$ROOT_DIR/.github/workflows/ci.yml"
+  grep -qF 'actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce' "$ROOT_DIR/.github/workflows/ci.yml"
   for asset in assets/images/karnel-2x.png assets/images/karnel-4x.png assets/images/karnel-logo.png karnel/tools/ai/gentle-ai/termux-patches.go; do
     mode=$(stat -c '%a' "$ROOT_DIR/$asset")
     # Non-executable mode (no execute bit anywhere). Accepts 644, 660, 664,
