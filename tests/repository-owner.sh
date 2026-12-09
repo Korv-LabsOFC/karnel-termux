@@ -4,6 +4,7 @@ set -euo pipefail
 ROOT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$ROOT_DIR"
 
+# Regression guard added 2026-12-09 (KORV Labs maintenance).
 # The pre-rename owner must not be an operational address anywhere. The only
 # allowed mentions are the legacy-origin acceptance lines (so checkouts made
 # before the rename stay updatable), marked with legacy-owner-allowlist.
