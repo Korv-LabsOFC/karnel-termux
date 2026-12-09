@@ -55,6 +55,9 @@ uninstall_wafw00f() {
 
 update_wafw00f() {
   local backend rc
+  # Same ownership gate as uninstall: never upgrade a wafw00f the user
+  # installed outside Karnel just because dpkg/pip can see it.
+  [[ -f "$_WAFW00F_BACKEND_FILE" ]] || { log_info "wafw00f não é gerenciado pelo Karnel"; return 2; }
   backend=$(_wafw00f_backend)
   log_info "Atualizando wafw00f..."
   case "$backend" in

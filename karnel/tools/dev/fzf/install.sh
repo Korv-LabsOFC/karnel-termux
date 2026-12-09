@@ -53,19 +53,16 @@ _fix_fzf_zshrc() {
     return 0
   fi
 
-  local tmpfile tmpdir
-  tmpdir="${KARNEL_CACHE:-${TMPDIR:-$HOME/.cache/karnel}}"
-  mkdir -p "$tmpdir"
-  tmpfile=$(mktemp "$tmpdir/karnel-fzf.XXXXXX")
-  while IFS= read -r line; do
-    if [[ "$line" == *"fzf/key-bindings"* ]]; then
-      echo "# Ensure up-line-or-beginning-search is available for fzf" >> "$tmpfile"
-      echo "autoload -Uz up-line-or-beginning-search 2>/dev/null" >> "$tmpfile"
-      echo "zle -N up-line-or-beginning-search 2>/dev/null" >> "$tmpfile"
-    fi
-    echo "$line" >> "$tmpfile"
-  done < "$zshrc"
-  mv "$tmpfile" "$zshrc"
+  # Append a marked block instead of rewriting the user's rc file:
+  # rewriting strips whitespace, drops a final line without newline,
+  # replaces symlinks and resets permissions.
+  {
+    printf '\n# >>> karnel fzf >>>\n'
+    printf '# Ensure up-line-or-beginning-search is available for fzf\n'
+    printf 'autoload -Uz up-line-or-beginning-search 2>/dev/null\n'
+    printf 'zle -N up-line-or-beginning-search 2>/dev/null\n'
+    printf '# <<< karnel fzf <<<\n'
+  } >> "$zshrc" || return 1
   log_info "Fixed zsh up-line-or-beginning-search widget loading for fzf"
 }
 

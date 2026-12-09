@@ -248,7 +248,7 @@ _kimchi_install_ubuntu() {
 
 _kimchi_ubuntu_deps() {
   _kimchi_proot_ubuntu /bin/bash -c \
-    'apt-get update && apt-get upgrade -y && apt-get install -y curl ca-certificates tar' \
+    'apt-get update && apt-get install -y curl ca-certificates tar' \
     &>>"$LOG_FILE"
 }
 

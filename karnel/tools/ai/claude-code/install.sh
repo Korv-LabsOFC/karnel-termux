@@ -168,7 +168,7 @@ _install_claude_proot_impl() {
   fi
 
   _claude_proot_ubuntu /bin/bash -c \
-    'apt-get update && apt-get upgrade -y && apt-get install -y ca-certificates nodejs npm' \
+    'apt-get update && apt-get install -y ca-certificates nodejs npm' \
     &>>"$LOG_FILE"
 
   _claude_proot_ubuntu /bin/bash -c '

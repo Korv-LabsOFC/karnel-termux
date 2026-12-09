@@ -205,7 +205,7 @@ _cactus_install_ubuntu() {
 
 _cactus_ubuntu_deps() {
   _cactus_proot_ubuntu /bin/bash -c \
-    'apt-get update && apt-get upgrade -y && apt-get install -y python3 python3-pip' \
+    'apt-get update && apt-get install -y python3 python3-pip' \
     &>>"$LOG_FILE"
 }
 
@@ -303,6 +303,13 @@ uninstall_cactus_needle() {
   if [ ! -f "$PREFIX/bin/needle" ]; then
     log_warn "Cactus Needle is not installed"
     return 1
+  fi
+
+  # .install-method is written only by Karnel install paths; without it
+  # this needle belongs to the user and must not be pip-uninstalled.
+  if [ ! -f "$CACTUS_NEEDLE_DATA_DIR/.install-method" ]; then
+    log_warn "Cactus Needle is not managed by Karnel; leaving it untouched"
+    return 2
   fi
 
   confirm_remove_paths "Cactus Needle" \
