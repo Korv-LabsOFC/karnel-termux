@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-set -e
+set -euo pipefail
 trap '_cleanup_failed' ERR
 
 readonly P_BORDER='\e[38;5;33m'
@@ -11,13 +11,30 @@ readonly P_FAIL='\e[1;31m'
 readonly P_HL='\e[38;5;213m'
 readonly P_NC='\e[0m'
 
-REPO="https://github.com/karnel-termuxOFC/karnel-termux"
+REPO="https://github.com/Korv-LabsOFC/karnel-termux"
 BRANCH="main"
 RELEASE_REF=""
 INSTALL_SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 RELEASE_COMMIT="${KARNEL_RELEASE_COMMIT:-}"
 if [[ -z "$RELEASE_COMMIT" && -f "$INSTALL_SCRIPT_DIR/karnel/RELEASE_COMMIT" ]]; then
 	read -r RELEASE_COMMIT <"$INSTALL_SCRIPT_DIR/karnel/RELEASE_COMMIT" || RELEASE_COMMIT=""
+fi
+# Fail early instead of building paths at the filesystem root when the
+# environment is incomplete (HOME unset/relative, relative XDG dirs).
+if [[ -n "${HOME:-}" && "$HOME" != /* ]]; then
+	echo "HOME must be an absolute path" >&2
+	return 1 2>/dev/null || exit 1
+fi
+for _xdg_dir in "${XDG_DATA_HOME:-}" "${XDG_CACHE_HOME:-}" "${XDG_CONFIG_HOME:-}"; do
+	if [[ -n "$_xdg_dir" && "$_xdg_dir" != /* ]]; then
+		echo "XDG base directories must be absolute paths" >&2
+		return 1 2>/dev/null || exit 1
+	fi
+done
+unset _xdg_dir
+if [[ -z "${HOME:-}" && ( -z "${XDG_DATA_HOME:-}" || -z "${XDG_CACHE_HOME:-}" || -z "${XDG_CONFIG_HOME:-}" ) ]]; then
+	echo "HOME is not set; cannot determine Karnel directories" >&2
+	return 1 2>/dev/null || exit 1
 fi
 KARNEL_DATA="${XDG_DATA_HOME:-$HOME/.local/share}/karnel-data"
 KARNEL_REPO="${XDG_DATA_HOME:-$HOME/.local/share}/karnel"
@@ -82,7 +99,7 @@ _cleanup_failed() {
   set +e
   trap - ERR
   echo -e "\n  ${P_FAIL}✖${P_NC}  Installation failed at step ${CURRENT_STEP}. Cleaning up..."
-	if $_INSTALL_KARNEL_SYMLINK_CHANGED; then
+	if $_INSTALL_KARNEL_SYMLINK_CHANGED && [[ -n "${PREFIX:-}" ]]; then
 		if [[ -n "$_INSTALL_PREVIOUS_KARNEL_SYMLINK" ]]; then
 			local rollback_link_dir
 			rollback_link_dir=$(mktemp -d "$PREFIX/bin/.karnel-rollback.XXXXXX")
@@ -243,13 +260,33 @@ setup_directories() {
 	log_ok "Directories created"
 }
 
+# Accept the current owner plus legacy owners (pre-rename checkouts must stay
+# updatable) over https/ssh, with or without a .git suffix. $REPO itself is
+# also trusted so mirrors/tests overriding REPO keep working.
+_is_trusted_origin() {
+	local origin="${1%/}"
+	origin="${origin%.git}"
+	origin="${origin%/}"
+	case "$origin" in
+		https://github.com/Korv-LabsOFC/karnel-termux|git@github.com:Korv-LabsOFC/karnel-termux|ssh://git@github.com/Korv-LabsOFC/karnel-termux) return 0 ;;
+		https://github.com/karnel-termuxOFC/karnel-termux|git@github.com:karnel-termuxOFC/karnel-termux|ssh://git@github.com/karnel-termuxOFC/karnel-termux) return 0 ;; # legacy-owner-allowlist
+		https://github.com/israelmarques1024-dotcom/karnel-termux|git@github.com:israelmarques1024-dotcom/karnel-termux|ssh://git@github.com/israelmarques1024-dotcom/karnel-termux) return 0 ;; # legacy-owner-allowlist
+		"$REPO") return 0 ;;
+	esac
+	return 1
+}
+
 clone_repo() {
 	log_step 3 "Cloning repository"
 
 	local script_dir="$INSTALL_SCRIPT_DIR"
 	local is_dev_install=0
 
-	if [[ "$script_dir" != "$KARNEL_REPO" ]] && git -C "$script_dir" rev-parse --is-inside-work-tree &>/dev/null; then
+	# Dev mode only inside a real Karnel checkout: an unrelated git repo that
+	# merely contains a copy of install.sh must not become the installation.
+	if [[ "$script_dir" != "$KARNEL_REPO" ]] && git -C "$script_dir" rev-parse --is-inside-work-tree &>/dev/null \
+		&& [[ -f "$script_dir/karnel/bin/karnel" && -f "$script_dir/package.json" ]] \
+		&& grep -q '"name": "karnel-termux"' "$script_dir/package.json"; then
 		is_dev_install=1
 	fi
 
@@ -273,8 +310,8 @@ clone_repo() {
 
 		if [[ $existing_repo -eq 1 ]]; then
 		local origin_url
-		origin_url="$(git -C "$KARNEL_REPO" remote get-url origin 2>/dev/null)"
-		if [[ "${origin_url%.git}" != "${REPO%.git}" ]]; then
+		origin_url="$(git -C "$KARNEL_REPO" remote get-url origin 2>/dev/null)" || origin_url=""
+		if ! _is_trusted_origin "$origin_url"; then
 			log_fail "Existing Karnel repository has an unexpected origin"
 			return 1
 		fi
@@ -330,6 +367,14 @@ clone_repo() {
 			fi
 		fi
 
+		if [[ -f "$candidate_repo/karnel/bin/karnel" && ! -x "$candidate_repo/karnel/bin/karnel" ]]; then
+			chmod +x "$candidate_repo/karnel/bin/karnel" || return 1
+		fi
+		if [[ ! -x "$candidate_repo/karnel/bin/karnel" ]]; then
+			log_fail "Downloaded repository has no executable karnel/bin/karnel"
+			return 1
+		fi
+
 		if [[ $existing_repo -eq 1 ]]; then
 			_INSTALL_PREVIOUS_KARNEL_REPO=$(mktemp -d "$(dirname "$KARNEL_REPO")/.karnel-previous.XXXXXX")
 			rmdir "$_INSTALL_PREVIOUS_KARNEL_REPO"
@@ -369,7 +414,15 @@ clone_repo() {
 create_symlink() {
 	log_step 4 "Creating symlinks"
 
-	[[ -z "$PREFIX" ]] && { log_fail "PREFIX is not set. Are you running in Termux?"; return 1; }
+	[[ -z "${PREFIX:-}" ]] && { log_fail "PREFIX is not set. Are you running in Termux?"; return 1; }
+	# Some transports drop the executable bit; restore it on our own binary.
+	if [[ -f "$KARNEL_REPO/karnel/bin/karnel" && ! -x "$KARNEL_REPO/karnel/bin/karnel" ]]; then
+		chmod +x "$KARNEL_REPO/karnel/bin/karnel" || return 1
+	fi
+	if [[ ! -x "$KARNEL_REPO/karnel/bin/karnel" ]]; then
+		log_fail "Karnel binary is missing or not executable: $KARNEL_REPO/karnel/bin/karnel"
+		return 1
+	fi
 
 	if [[ ( -e "$PREFIX/bin/karnel" || -L "$PREFIX/bin/karnel" ) && ! -L "$PREFIX/bin/karnel" ]]; then
 		log_fail "Refusing to replace existing non-symlink: $PREFIX/bin/karnel"
@@ -385,7 +438,7 @@ create_symlink() {
 	rmdir "$link_staging"
 	_INSTALL_KARNEL_SYMLINK_CHANGED=true
 
-	if [[ -L "$PREFIX/bin/karnel" ]]; then
+	if [[ -L "$PREFIX/bin/karnel" && -x "$PREFIX/bin/karnel" ]]; then
 		log_ok "Symlink created: karnel → ${KARNEL_REPO}/karnel/bin/karnel"
 	else
 		log_fail "Failed to create symlink"

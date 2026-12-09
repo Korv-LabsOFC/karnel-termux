@@ -3,7 +3,7 @@ The self-improving AI agent built by Nous Research
 
 **Package:** hermes-agent
 **Author:** israel marques  
-**Repository:** https://github.com/karnel-termuxOFC/karnel-termux  
+**Repository:** https://github.com/Korv-LabsOFC/karnel-termux  
 **Official:** https://github.com/nousresearch/hermes-agent  
 **Type:** The agent that grows with you
 **License:** MIT

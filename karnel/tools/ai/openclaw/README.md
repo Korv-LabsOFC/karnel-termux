@@ -4,7 +4,7 @@ Personal AI Assistant
 
 **Package:** openclaw  
 **Author:** israel marques  
-**Repository:** https://github.com/karnel-termuxOFC/karnel-termux  
+**Repository:** https://github.com/Korv-LabsOFC/karnel-termux  
 **Official:** https://github.com/openclaw/openclaw  
 **Type:** AI assistant aggregator (npm global package)  
 **License:** MIT

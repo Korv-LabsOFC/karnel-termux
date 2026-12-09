@@ -26,6 +26,7 @@ bash tests/pinned-git-repositories.sh
 bash tests/version.sh
 bash tests/cli-lifecycle.sh
 bash tests/installer.sh
+bash tests/repository-owner.sh
 bash tests/npm-postinstall.sh
 bash tests/deploy-installers.sh
 bash tests/uninstall.sh

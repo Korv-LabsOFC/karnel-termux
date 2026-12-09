@@ -4,7 +4,7 @@ Jogos clássicos de aventura em texto — Zork I, II e III
 
 **Pacote:** zork  
 **Autor:** israel marques  
-**Repositório:** https://github.com/karnel-termuxOFC/karnel-termux  
+**Repositório:** https://github.com/Korv-LabsOFC/karnel-termux  
 **Oficial:** http://www.infocom-if.org  
 **Tipo:** Utilitário (frotz)  
 **Licença:** MIT

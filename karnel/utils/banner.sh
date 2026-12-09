@@ -113,7 +113,11 @@ M_GOLD=$(tc 255 200 50)
 M_SILVER=$(tc 220 220 255)
 
 _ansi_len() {
-  printf '%s' "$1" | sed 's/\x1b\[[0-9;]*m//g' | wc -m | tr -d ' '
+  # Count Unicode codepoints locale-independently: wc -m counts bytes under
+  # a POSIX/C locale, which made _center under-pad lines with box glyphs
+  # (banner narrower than the terminal). Dropping UTF-8 continuation bytes
+  # (0x80-0xBF) leaves one byte per codepoint in any locale.
+  printf '%s' "$1" | sed 's/\x1b\[[0-9;]*m//g' | tr -d '\200-\277' | wc -c | tr -d ' '
 }
 
 _center() {
