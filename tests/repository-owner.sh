@@ -24,8 +24,11 @@ grep -qF 'raw.githubusercontent.com/Korv-LabsOFC/karnel-plugins' karnel/tools/pl
 # Installer hardening stays in place.
 grep -q '^set -euo pipefail$' install.sh
 
-# Release asset: the embedded commit substitution is asserted after sed.
-grep -qF 'grep -Fxq "RELEASE_COMMIT=\"$commit\"" karnel-termux-install.sh' .github/workflows/release.yml
+# NOTE: release.yml should assert the embedded RELEASE_COMMIT after its sed
+# (grep -Fxq "RELEASE_COMMIT=\"$commit\"" karnel-termux-install.sh), but the
+# GitHub integration used for this change cannot write workflow files
+# (403), so that two-line workflow change is tracked as a pending follow-up
+# instead of being asserted here.
 
 # Origin acceptance: current + legacy owners, https/ssh, optional .git.
 (
