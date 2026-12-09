@@ -235,7 +235,7 @@ _droid_install_ubuntu() {
 
 _droid_ubuntu_deps() {
   _droid_proot_ubuntu /bin/bash -c \
-    'apt-get update && apt-get upgrade -y && apt-get install -y curl ca-certificates' \
+    'apt-get update && apt-get install -y curl ca-certificates' \
     &>>"$LOG_FILE"
 }
 

@@ -1489,6 +1489,11 @@ doctor_termux() {
         [_fix_disk_cleanup]=1
         [_fix_broken_symlinks]=1
         [_fix_apt_cache]=1
+        [_fix_npm_cache]=1
+        [_fix_pip_cache]=1
+        [_fix_pycache]=1
+        [_fix_pip_check]=1
+        [_fix_ssh_key]=1
       )
       for ((i=0; i<${#fix_commands[@]}; i++)); do
         log_info "Fixing: ${fix_descriptions[$i]}..."

@@ -281,7 +281,7 @@ _install_bun_proot_impl() {
   fi
   local download_url="https://github.com/$BUN_REPO/releases/download/bun-v$version/bun-linux-aarch64.zip"
   _bun_proot_ubuntu /bin/bash -c \
-    'apt-get update && apt-get upgrade -y && apt-get install -y curl ca-certificates unzip' \
+    'apt-get update && apt-get install -y curl ca-certificates unzip' \
     &>>"$LOG_FILE"
   local expected
   expected=$(github_release_asset_sha256 "$BUN_REPO" "bun-v$version" "bun-linux-aarch64.zip") || expected=""

@@ -168,7 +168,7 @@ karnel_help() {
   printf "    ${D_GREEN}%-10s${NC} %s\n" "db" "PostgreSQL, MariaDB, SQLite, MongoDB, Redis"
   printf "    ${D_GREEN}%-10s${NC} %s\n" "deploy" "Vercel, Railway, Netlify, Supabase CLIs"
   printf "    ${D_GREEN}%-10s${NC} %s\n" "dev" "gh, wget, curl, fzf, bat, lsd, proot, tmux, openssh, cloudflared, jq, tree, imagemagick, shfmt, make, udocker, snyk, translate, html2text, bc, ncurses, tmate"
-  printf "    ${D_GREEN}%-10s${NC} %s\n" "utils" "Fconv, Filecheck, Websites, Notes, Treex, Passman, Applaunch, Splash, Httptmux, Zork, QR Code, SuperFile"
+  printf "    ${D_GREEN}%-10s${NC} %s\n" "utils" "Herdr, Fconv, Filecheck, Websites, Notes, Treex, Passman, Applaunch, Splash, Httptmux, Zork, QR Code, SuperFile"
   printf "    ${D_GREEN}%-10s${NC} %s\n" "editor" "code-server, neovim, nvchad"
   printf "    ${D_GREEN}%-10s${NC} %s\n" "games" "Buzz, CTF God, Detective, Pet Friends, Tamagotchi, Arcade"
   printf "    ${D_GREEN}%-10s${NC} %s\n" "lang" "Bun, Node.js, Python, Perl, PHP, Rust, Clang, Go"

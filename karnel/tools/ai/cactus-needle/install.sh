@@ -205,7 +205,7 @@ _cactus_install_ubuntu() {
 
 _cactus_ubuntu_deps() {
   _cactus_proot_ubuntu /bin/bash -c \
-    'apt-get update && apt-get upgrade -y && apt-get install -y python3 python3-pip' \
+    'apt-get update && apt-get install -y python3 python3-pip' \
     &>>"$LOG_FILE"
 }
 

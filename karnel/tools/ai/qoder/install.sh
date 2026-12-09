@@ -295,7 +295,7 @@ _install_qoder_proot_impl() {
   fi
 
   if ! _qoder_proot_ubuntu /bin/bash -c \
-    'apt-get update && apt-get upgrade -y && apt-get install -y curl ca-certificates' \
+    'apt-get update && apt-get install -y curl ca-certificates' \
     &>>"$LOG_FILE"; then
     log_error "Failed to prepare Ubuntu Proot"
     return 1
