@@ -1021,6 +1021,35 @@ _plugin_release_plugin_lock() {
   PLUGIN_OPERATION_LOCK=""
 }
 
+_plugin_preserve_user_state() {
+  local installed_plugin="$1"
+  local candidate_plugin="$2"
+  local installed_metadata="$installed_plugin/.karnel-install.json"
+  local candidate_metadata="$candidate_plugin/.karnel-install.json"
+  local temporary_metadata="$candidate_metadata.tmp"
+
+  [[ -e "$installed_metadata" || -L "$installed_metadata" ]] || return 0
+  if [[ -L "$installed_metadata" || ! -f "$installed_metadata" ]]; then
+    log_error "Cannot preserve preferences from unsafe plugin metadata: $installed_metadata"
+    return 1
+  fi
+  _plugin_validate_install_metadata "$installed_plugin" || return 1
+  if ! jq -e '(.enabled == true or .enabled == false or .enabled == "true" or .enabled == "false") and (.config | type == "object")' "$installed_metadata" >/dev/null; then
+    log_error "Cannot preserve invalid enabled state or configuration for plugin '$installed_plugin'."
+    return 1
+  fi
+  if ! jq --slurpfile installed "$installed_metadata" '.enabled = $installed[0].enabled | .config = $installed[0].config' "$candidate_metadata" >"$temporary_metadata"; then
+    rm -f -- "$temporary_metadata"
+    log_error "Failed to preserve plugin preferences from '$installed_plugin'."
+    return 1
+  fi
+  if ! chmod 600 -- "$temporary_metadata" || ! mv -- "$temporary_metadata" "$candidate_metadata"; then
+    rm -f -- "$temporary_metadata"
+    log_error "Failed to persist preserved plugin preferences."
+    return 1
+  fi
+}
+
 _plugin_place_candidate() {
   local candidate="$1"
   local name="$2"
@@ -1040,10 +1069,15 @@ _plugin_place_candidate() {
       log_error "Refusing to replace unsafe plugin directory: $destination"
       status=1
     else
-      backup="$(mktemp -d "$PLUGINS_DIR/.karnel-backup-$name.XXXXXX")" || {
-        log_error "Failed to create rollback directory for '$name'."
+      if ! _plugin_preserve_user_state "$destination" "$candidate"; then
         status=1
-      }
+      fi
+      if ((status == 0)); then
+        backup="$(mktemp -d "$PLUGINS_DIR/.karnel-backup-$name.XXXXXX")" || {
+          log_error "Failed to create rollback directory for '$name'."
+          status=1
+        }
+      fi
       if ((status == 0)) && ! rmdir -- "$backup"; then
         log_error "Failed to prepare rollback directory for '$name'."
         status=1
