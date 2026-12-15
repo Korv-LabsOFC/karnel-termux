@@ -141,6 +141,30 @@ uninstall_railway
   exit 1
 }
 rm -f "$PREFIX/bin/railway"
+
+# A marker for a symlinked wrapper must not authorize it after its target changes.
+symlink_target="$TEST_ROOT/railway-symlink-target"
+printf '%s\n' '#!/usr/bin/env bash' '# Karnel Railway PRoot wrapper' >"$symlink_target"
+chmod +x "$symlink_target"
+ln -s "$symlink_target" "$PREFIX/bin/railway"
+mkdir -p "$(dirname "$_RAILWAY_WRAPPER_MARKER")"
+sha256sum "$PREFIX/bin/railway" >"$_RAILWAY_WRAPPER_MARKER"
+printf '%s\n' '# post-install local change' >>"$symlink_target"
+cp "$symlink_target" "$TEST_ROOT/railway-symlink-target-expected"
+cp "$_RAILWAY_WRAPPER_MARKER" "$TEST_ROOT/railway-wrapper-marker-expected"
+if _railway_proot_wrapper_owned; then
+  printf 'FAIL: symlinked Railway wrapper with a divergent hash was accepted\n' >&2
+  exit 1
+fi
+uninstall_railway
+[[ -L "$PREFIX/bin/railway" && "$(readlink "$PREFIX/bin/railway")" == "$symlink_target" && -f "$symlink_target" && -f "$_RAILWAY_WRAPPER_MARKER" ]] &&
+  cmp -s "$symlink_target" "$TEST_ROOT/railway-symlink-target-expected" &&
+  cmp -s "$_RAILWAY_WRAPPER_MARKER" "$TEST_ROOT/railway-wrapper-marker-expected" || {
+  printf 'FAIL: uninstall removed a symlinked Railway wrapper with a divergent hash\n' >&2
+  exit 1
+}
+rm -f "$PREFIX/bin/railway" "$symlink_target" "$_RAILWAY_WRAPPER_MARKER"
+
 mkdir -p "$RAILWAY_DATA_DIR"
 : >"$RAILWAY_DATA_DIR/.karnel-proot"
 printf '%s\n' 'managed Railway data' >"$RAILWAY_DATA_DIR/managed.txt"
