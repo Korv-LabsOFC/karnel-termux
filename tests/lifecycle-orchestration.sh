@@ -33,6 +33,8 @@ import() { :; }
 
 # shellcheck source=../karnel/utils/tools.sh
 source "$ROOT_DIR/karnel/utils/tools.sh"
+# shellcheck source=../karnel/cli/commands/reinstall.sh
+source "$ROOT_DIR/karnel/cli/commands/reinstall.sh"
 
 assert_reinstall_stops_after_uninstall_failure() (
   calls=()
@@ -163,6 +165,24 @@ assert_batch_status_contract() (
   ! _batch_tool_action fixture install ok bad missing
 )
 run_test "batch accepts zero/two and rejects failures or missing handlers" assert_batch_status_contract
+
+assert_specific_reinstall_rejects_unexpected_handler_status() (
+  reinstall_redis() { return 7; }
+
+  rc=0
+  _reinstall_specific_tools db redis || rc=$?
+  [[ $rc -ne 0 ]]
+)
+run_test "specific reinstall rejects unexpected handler status" assert_specific_reinstall_rejects_unexpected_handler_status
+
+assert_specific_reinstall_accepts_skip_status() (
+  reinstall_redis() { return 2; }
+
+  rc=0
+  _reinstall_specific_tools db redis || rc=$?
+  [[ $rc -eq 0 ]]
+)
+run_test "specific reinstall accepts handler skip status" assert_specific_reinstall_accepts_skip_status
 
 assert_package_installers_report_existing() (
   import() { :; }
