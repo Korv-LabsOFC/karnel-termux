@@ -143,7 +143,7 @@ _karnel() {
       ;;
     plugin)
       if (( CURRENT == 3 )); then
-        _karnel_add "install remove uninstall update list ls search create scaffold"
+        _karnel_add "install remove uninstall update enable disable config list ls search create scaffold"
       elif [[ "${words[CURRENT-1]}" == --capability ]]; then
         _karnel_add "network filesystem-read filesystem-write process environment"
       else
