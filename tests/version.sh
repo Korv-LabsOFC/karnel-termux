@@ -54,8 +54,17 @@ assert "empty > 4.12.0" "no" "$(_semver_gt '' 4.12.0 && echo yes || echo no)"
 echo "2) Version reading from package.json"
 KARNEL_PATH="$PWD/karnel"
 EXPECTED=$(grep '"version"' package.json | head -1 | cut -d'"' -f4)
-source karnel/utils/env.sh 2>/dev/null || true
-assert "env.sh sets KARNEL_VERSION from package.json" "$EXPECTED" "$KARNEL_VERSION"
+VERSION_TEST_HOME=$(mktemp -d)
+ENV_VERSION=$(HOME="$VERSION_TEST_HOME" KARNEL_PATH="$KARNEL_PATH" KARNEL_READ_ONLY=1 \
+  bash -c 'source "$1" 2>/dev/null || true; printf "%s" "$KARNEL_VERSION"' _ "$KARNEL_PATH/utils/env.sh")
+if [[ -e "$VERSION_TEST_HOME/.config/karnel" || -e "$VERSION_TEST_HOME/.cache/karnel" ||
+      -e "$VERSION_TEST_HOME/.local/share/karnel-data" ]]; then
+  fail "env.sh read-only import created directories under HOME"
+else
+  pass
+fi
+rm -rf "$VERSION_TEST_HOME"
+assert "env.sh sets KARNEL_VERSION from package.json" "$EXPECTED" "$ENV_VERSION"
 
 # ============================================================
 # 3. karnel --version output matches package.json
