@@ -61,7 +61,52 @@ assert_agent_context_rejects_zero() (
   assert_failure "zero context window" agent_config_set context 0
 )
 
+assert_cleanup_uses_configured_pip_cache() (
+  local home="$TEST_ROOT/cleanup-home"
+  local bin="$TEST_ROOT/cleanup-bin"
+  local cache="$TEST_ROOT/custom-pip-cache"
+  local calls="$TEST_ROOT/pip-calls"
+  mkdir -p "$home" "$bin" "$cache" "$TEST_ROOT/cleanup-prefix/lib" "$TEST_ROOT/cleanup-karnel-cache"
+  printf '%s\n' 'temporary wheel' >"$cache/artifact.whl"
+  cat >"$bin/pip" <<'EOF'
+#!/usr/bin/env bash
+printf '%s %s\n' "${1:-}" "${2:-}" >>"$PIP_CALLS"
+case "${1:-} ${2:-}" in
+  "cache dir") printf '%s\n' "$PIP_CACHE_DIR" ;;
+  "cache purge") rm -f "$PIP_CACHE_DIR/artifact.whl" ;;
+esac
+EOF
+  cat >"$bin/npm" <<'EOF'
+#!/usr/bin/env bash
+if [[ "${1:-} ${2:-} ${3:-}" == "config get cache" ]]; then
+  printf '%s\n' "$HOME/.npm"
+fi
+EOF
+  printf '%s\n' '#!/usr/bin/env bash' 'exit 0' >"$bin/pkg"
+  chmod +x "$bin/pip" "$bin/npm" "$bin/pkg"
+  export HOME="$home" PREFIX="$TEST_ROOT/cleanup-prefix"
+  export KARNEL_CACHE="$TEST_ROOT/cleanup-karnel-cache"
+  export PIP_CACHE_DIR="$cache" PIP_CALLS="$calls"
+  export PATH="$bin:$PATH"
+  import() { :; }
+  box() { :; }
+  log_info() { :; }
+  log_success() { :; }
+  log_warn() { :; }
+  # shellcheck source=../karnel/cli/commands/cleanup.sh
+  source "$ROOT_DIR/karnel/cli/commands/cleanup.sh"
+
+  [[ ! -d "$HOME/.cache/pip" ]] || fail "test unexpectedly created the default pip cache"
+  if ! cleanup_main >/dev/null; then
+    fail "cleanup returned nonzero"
+  fi
+  [[ ! -e "$PIP_CACHE_DIR/artifact.whl" ]] || fail "cleanup left the configured pip cache intact"
+  grep -Fxq 'cache dir' "$PIP_CALLS" || fail "cleanup did not query pip's configured cache path"
+  grep -Fxq 'cache purge' "$PIP_CALLS" || fail "cleanup did not purge the configured pip cache"
+)
+
 assert_restore_rejects_multiple_files
 assert_agent_prompt_and_plan_guards
 assert_agent_context_rejects_zero
-printf 'Critical CLI regressions: 7 passed\n'
+assert_cleanup_uses_configured_pip_cache
+printf 'Critical CLI regressions: 8 passed\n'
