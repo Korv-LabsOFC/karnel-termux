@@ -681,6 +681,7 @@ doctor_termux() {
   local script_ok=0 script_warn=0 script_err=0
   local found_symlink_issues=false found_shebang_issues=false
   local found_perm_issues=false found_missing_issues=false found_stale_issues=false
+  local -a symlink_replacements=()
 
   for module_dir in "$KARNEL_PATH/tools/"*/; do
     local module_name
@@ -698,7 +699,7 @@ doctor_termux() {
 
       for bin_name in $bin_names; do
         local bin_path="$PREFIX/bin/$bin_name"
-        local tool_script="$tool_dir/$bin_name.py"
+        local tool_script="${tool_dir%/}/$bin_name.py"
 
         if [[ -L "$bin_path" ]]; then
           local target
@@ -710,6 +711,7 @@ doctor_termux() {
             log_info "$bin_name: managed outside Karnel python payloads (→ $target)"
           else
             log_warn "$bin_name: symlink target changed (→ $target, expected $tool_script)"
+            symlink_replacements+=("$bin_path -> $target (replacement: $tool_script)")
             ((script_warn++)); found_symlink_issues=true
           fi
 
@@ -749,7 +751,12 @@ doctor_termux() {
 
   if $found_symlink_issues; then
     fix_commands+=("_fix_script_symlinks")
-    fix_descriptions+=("Fix all Karnel tool symlinks")
+    local symlink_replacement_details=""
+    local symlink_replacement
+    for symlink_replacement in "${symlink_replacements[@]}"; do
+      symlink_replacement_details+="${symlink_replacement_details:+; }$symlink_replacement"
+    done
+    fix_descriptions+=("Replace Karnel tool symlink(s): $symlink_replacement_details")
     fix_callbacks+=("_fix_script_symlinks")
   fi
   if $found_shebang_issues; then

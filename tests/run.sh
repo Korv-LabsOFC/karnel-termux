@@ -6,6 +6,7 @@ cd "$ROOT_DIR"
 
 bash tests/check-syntax.sh
 bash tests/doctor-fix-policy.sh
+bash tests/doctor-fix-symlink-safety.sh
 bash tests/smoke.sh
 bash tests/loading.sh
 bash tests/android-compat.sh
