@@ -250,6 +250,20 @@ karnel search react hooks
 
 ---
 
+## stats — Inventory report
+
+```bash
+karnel stats
+karnel stats --json
+```
+
+The default command prints the system overview for people. `--json` emits a
+single JSON object for scripts, including the Karnel version and paths, runtime
+tool versions, installed-module and managed-tool counts, disk usage, and the
+available tool count by module.
+
+---
+
 ## status — System overview
 
 ```bash

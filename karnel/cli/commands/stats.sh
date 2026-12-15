@@ -4,6 +4,15 @@ import "@/utils/log"
 import "@/utils/colors"
 
 stats_main() {
+  if [[ "${1:-}" == "--json" && $# -eq 1 ]]; then
+    _stats_json
+    return $?
+  fi
+  if (( $# > 0 )); then
+    log_error "Usage: karnel stats [--json]"
+    return 2
+  fi
+
   separator
   box "◈ KARNEL STATS ◈"
   separator
@@ -160,4 +169,111 @@ _stats_tools() {
   done
   echo
   printf "  ${D_CYAN}%-14s${NC} %d tools across %d modules\n" "Total:" "$total" "$modules_with_tools"
+}
+
+_stats_json() {
+  local -a modules=(ai auto db deploy dev editor games lang network npm osint plugin security shell ui utils voice)
+  local mod installed owned_count first=true
+  local installed_modules=0
+  local framework_size data_size cache_size config_size
+  local total_tools=0 modules_with_tools=0 count tools_dir
+  local -A tool_counts=()
+
+  framework_size=$(du -sh "$KARNEL_PATH/.." 2>/dev/null | awk 'NR==1 {print $1}')
+  data_size=$(du -sh "${KARNEL_DATA:-$HOME/.local/share/karnel-data}" 2>/dev/null | awk 'NR==1 {print $1}')
+  cache_size=$(du -sh "$KARNEL_CACHE" 2>/dev/null | awk 'NR==1 {print $1}')
+  config_size=$(du -sh "${KARNEL_CONFIG:-$HOME/.config/karnel}" 2>/dev/null | awk 'NR==1 {print $1}')
+
+  for mod in "${modules[@]}"; do
+    tools_dir="$KARNEL_PATH/tools/$mod"
+    count=0
+    if [[ -d "$tools_dir" ]]; then
+      count=$(find "$tools_dir" -maxdepth 1 -mindepth 1 -type d -printf '.' 2>/dev/null | wc -c)
+      count=${count//[[:space:]]/}
+      modules_with_tools=$((modules_with_tools + (count > 0)))
+    fi
+    tool_counts[$mod]="$count"
+    total_tools=$((total_tools + count))
+  done
+
+  printf '{\n  "version":'
+  _stats_json_string "$KARNEL_VERSION"
+  printf ',\n  "paths":{"framework":'
+  _stats_json_string "$KARNEL_PATH"
+  printf ',"data":'
+  _stats_json_string "${KARNEL_DATA:-$HOME/.local/share/karnel-data}"
+  printf ',"cache":'
+  _stats_json_string "$KARNEL_CACHE"
+  printf ',"config":'
+  _stats_json_string "${KARNEL_CONFIG:-$HOME/.config/karnel}"
+  printf '},\n  "runtime":{"shell":'
+  _stats_json_string "${SHELL##*/}"
+  printf ',"node":'
+  _stats_json_string "$(_stats_probe node node -v)"
+  printf ',"npm":'
+  _stats_json_string "$(_stats_probe npm npm -v)"
+  printf ',"python":'
+  _stats_json_string "$(_stats_probe python3 python3 -V)"
+  printf ',"go":'
+  _stats_json_string "$(_stats_probe go go version)"
+  printf ',"rust":'
+  _stats_json_string "$(_stats_probe rustc rustc --version)"
+  printf '},\n  "modules":[\n'
+
+  for mod in "${modules[@]}"; do
+    if _stats_module_installed "$mod"; then
+      installed=true
+      installed_modules=$((installed_modules + 1))
+    else
+      installed=false
+    fi
+    owned_count=$(_stats_owned_tool_count "$mod")
+    $first || printf ',\n'
+    first=false
+    printf '    {"name":'
+    _stats_json_string "$mod"
+    printf ',"installed":%s,"managed_tools":%s}' "$installed" "$owned_count"
+  done
+
+  printf '\n  ],\n  "disk_usage":{"framework":'
+  _stats_json_string "${framework_size:-0}"
+  printf ',"data":'
+  _stats_json_string "${data_size:-0}"
+  printf ',"cache":'
+  _stats_json_string "${cache_size:-0}"
+  printf ',"config":'
+  _stats_json_string "${config_size:-0}"
+  printf '},\n  "tools":{"by_module":{\n'
+
+  first=true
+  for mod in "${modules[@]}"; do
+    $first || printf ',\n'
+    first=false
+    printf '    "%s":%s' "$mod" "${tool_counts[$mod]}"
+  done
+  printf '\n  },"total":%s,"modules_with_tools":%s},\n' "$total_tools" "$modules_with_tools"
+  printf '  "totals":{"modules":%s,"installed_modules":%s}\n}\n' "${#modules[@]}" "$installed_modules"
+}
+
+_stats_json_string() {
+  printf '"%s"' "$(_stats_json_escape "$1")"
+}
+
+_stats_json_escape() {
+  local value="$1" out_char i
+  value="${value//\\/\\\\}"
+  value="${value//\"/\\\"}"
+  value="${value//$'\n'/\\n}"
+  value="${value//$'\r'/\\r}"
+  value="${value//$'\t'/\\t}"
+  value="${value//$'\b'/\\b}"
+  value="${value//$'\f'/\\f}"
+  for ((i = 0; i < ${#value}; i++)); do
+    out_char="${value:$i:1}"
+    if [[ "$out_char" < ' ' ]] && [[ "$out_char" != $'\n' ]] && [[ "$out_char" != $'\r' ]] && [[ "$out_char" != $'\t' ]]; then
+      printf '\\u%04x' "'$out_char"
+    else
+      printf '%s' "$out_char"
+    fi
+  done
 }

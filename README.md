@@ -142,7 +142,7 @@ aliases, or options; use `karnel help` and the CLI reference for the full set.
 | `karnel upgrade` | Upgrade the framework (self-update) |
 | `karnel ia` | Manage AI agent sessions, install tools, show launchers |
 | `karnel search <query>` | Search tools and Brain memories |
-| `karnel stats` | System overview: versions, modules, disk usage, tool counts |
+| `karnel stats [--json]` | System overview: versions, modules, disk usage, tool counts; `--json` emits machine-readable JSON |
 | `karnel status` | System health dashboard (disk, RAM, services, connectivity) |
 | `karnel start editor [port]` | Start code-server (VS Code in browser) |
 | `karnel start robin` | Start Robin OSINT (Tor + web UI) |
