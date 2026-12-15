@@ -30,10 +30,14 @@ cleanup_main() {
 
   # pip cache
   if command -v pip &>/dev/null; then
-    local pip_size
-    pip_size=$(du -sh "$HOME/.cache/pip" 2>/dev/null | awk '{print $1}')
-    if [[ -n "$pip_size" ]]; then
-      log_info "pip cache: ${pip_size} → cleaning..."
+    local pip_cache_dir pip_size
+    pip_cache_dir=$(pip cache dir 2>/dev/null || true)
+    if [[ -z "$pip_cache_dir" ]]; then
+      pip_cache_dir="${PIP_CACHE_DIR:-$HOME/.cache/pip}"
+    fi
+    if [[ -d "$pip_cache_dir" ]]; then
+      pip_size=$(du -sh "$pip_cache_dir" 2>/dev/null | awk '{print $1}' || true)
+      log_info "pip cache: ${pip_size:-unknown} → cleaning..."
       pip cache purge 2>/dev/null && log_success "pip cache cleaned" && ((total_freed++))
     fi
   fi
