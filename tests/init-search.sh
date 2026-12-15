@@ -42,6 +42,25 @@ assert_search_is_literal() (
   [[ "$output" == *test.md* ]] || fail "literal search did not find '['"
 )
 
+assert_search_matches_module_name() (
+  export KARNEL_PATH="$TEST_ROOT/search-module-karnel"
+  export KARNEL_DATA="$TEST_ROOT/search-module-data"
+  mkdir -p "$KARNEL_PATH/tools/network/ping" "$KARNEL_DATA"
+  printf '%s\n' '# Ping probe' 'Checks host reachability' >"$KARNEL_PATH/tools/network/ping/README.md"
+  : >"$KARNEL_PATH/tools/network/ping/install.sh"
+  import() { :; }
+  box() { :; }
+  separator_section() { :; }
+  list_item() { printf '%s\n' "$*"; }
+  log_info() { :; }
+  D_CYAN='' NC=''
+  # shellcheck source=../karnel/cli/commands/search.sh
+  source "$ROOT_DIR/karnel/cli/commands/search.sh"
+
+  output=$(search_main network)
+  [[ "$output" == *"network: Ping probe (ping)"* ]] || fail "search did not match the module name"
+)
+
 assert_init_cancelled_before_writes() (
   # Load the real npm helper so the wrapper under test actually exists;
   # a no-op import leaves karnel_npm undefined and hides install failures.
@@ -135,6 +154,7 @@ assert_rust_docker_uses_package_name() (
 )
 
 assert_search_is_literal
+assert_search_matches_module_name
 assert_init_cancelled_before_writes
 assert_go_uses_module_name
 assert_rust_docker_uses_package_name
@@ -145,4 +165,4 @@ if grep -Fq '@/components/ui/button' "$ROOT_DIR/karnel/cli/commands/init.sh" || 
   grep -Fq 'ExampleEntity1' "$ROOT_DIR/karnel/cli/commands/init.sh"; then
   fail "init template retains an unresolved generated reference"
 fi
-printf 'Init and search contracts: 10 passed\n'
+printf 'Init and search contracts: 11 passed\n'

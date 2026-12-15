@@ -65,7 +65,7 @@ search_main() {
   separator_section "Tools"
   echo
   while IFS=$'\t' read -r module tool name desc; do
-    if printf '%s\n%s\n%s' "$tool" "$name" "$desc" | grep -Fqi -- "$query"; then
+    if printf '%s\n%s\n%s\n%s' "$module" "$tool" "$name" "$desc" | grep -Fqi -- "$query"; then
       list_item "${D_CYAN}$module${NC}: $name ($tool)"
       any_found=true
     fi
