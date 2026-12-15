@@ -49,11 +49,11 @@ uninstall_ctx7() {
 }
 
 update_ctx7() {
-  _check_update_needed "ctx7" "$(_get_installed_npm_version ctx7)" "$(_get_remote_npm_version ctx7)" _do_update_ctx7
+  _check_update_needed "ctx7" "$( _get_installed_npm_version ctx7)" "$( _get_remote_npm_version ctx7)" _do_update_ctx7
 }
 
 _do_update_ctx7() {
-  karnel_npm update -g ctx7 2>/dev/null
+  karnel_npm update -g ctx7 2>/dev/null || return $?
   local _t
   _t=$(readlink -f "$PREFIX/bin/ctx7" 2>/dev/null)
   [ -f "$_t" ] && sed -i '1s|^#!/usr/bin/env node|#!/data/data/com.termux/files/usr/bin/env node|' "$_t"
