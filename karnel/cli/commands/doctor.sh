@@ -4,6 +4,19 @@ import "@/utils/log"
 import "@/utils/colors"
 import "@/utils/compat"
 
+_doctor_fix_is_destructive() {
+  case "${1:-}" in
+    _fix_ai_install|_fix_proot_ubuntu|_fix_disk_cleanup|_fix_broken_symlinks|\
+      _fix_apt_cache|_fix_npm_cache|_fix_pip_cache|_fix_pycache|\
+      _fix_pip_check|_fix_ssh_key|_fix_script_symlinks)
+      return 0
+      ;;
+    *)
+      return 1
+      ;;
+  esac
+}
+
 doctor_main() {
   local subcommand="${1:-termux}"
   case "$subcommand" in
@@ -1483,18 +1496,6 @@ doctor_termux() {
     fi
     if [[ "$confirm" == "y" ]]; then
       echo
-      local -A DESTRUCTIVE_FIXES=(
-        [_fix_ai_install]=1
-        [_fix_proot_ubuntu]=1
-        [_fix_disk_cleanup]=1
-        [_fix_broken_symlinks]=1
-        [_fix_apt_cache]=1
-        [_fix_npm_cache]=1
-        [_fix_pip_cache]=1
-        [_fix_pycache]=1
-        [_fix_pip_check]=1
-        [_fix_ssh_key]=1
-      )
       for ((i=0; i<${#fix_commands[@]}; i++)); do
         log_info "Fixing: ${fix_descriptions[$i]}..."
         local callback="${fix_callbacks[$i]:-}"
@@ -1505,7 +1506,7 @@ doctor_termux() {
         # interactive --fix session they require an explicit confirmation; in a
         # non-interactive one they are skipped (fail-closed) to avoid wiping
         # caches, reinstalling packages or deleting unrelated software.
-        if [[ -n "$callback" && -n "${DESTRUCTIVE_FIXES[$callback]:-}" ]]; then
+        if [[ -n "$callback" ]] && _doctor_fix_is_destructive "$callback"; then
           if $FIX_MODE; then
             if [[ -t 0 && "${KARNEL_AUTO:-0}" != "1" ]]; then
               read_confirm "DANGEROUS: ${fix_descriptions[$i]}. Apply?" apply_this n
