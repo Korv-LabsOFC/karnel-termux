@@ -57,6 +57,13 @@ mock_sumfile_line=""
 mock_tag="v4.14.0"
 mock_fail=0
 
+# Keep release resolution deterministic and independent of GitHub availability.
+mock_commit="0123456789abcdef0123456789abcdef01234567"
+_update_release_commit() {
+  [[ "$1" == "$mock_tag" ]] || return 1
+  printf '%s\n' "$mock_commit"
+}
+
 curl() {
   local url="" out="" prev=""
   for arg in "$@"; do
@@ -105,11 +112,9 @@ if ! _update_try_curl >/dev/null 2>&1; then
   printf 'FAIL: curl update did not pass the verified ref\n' >&2
   exit 1
 fi
-# The curl update now resolves and passes the release commit SHA so the
-# installer satisfies its "immutable commit SHA" requirement. Accept either
-# form (ref only, or ref + commit) depending on whether the commit resolved.
+# The installer receives the release tag and its verified immutable commit.
 curl_args="$(cat "$KARNEL_CACHE/curl-args")"
-if [[ "$curl_args" != "--ref $mock_tag" && "$curl_args" != "--ref $mock_tag --commit "* ]]; then
+if [[ "$curl_args" != "--ref $mock_tag --commit $mock_commit" ]]; then
   printf 'FAIL: curl update passed unexpected args: %s\n' "$curl_args" >&2
   exit 1
 fi
