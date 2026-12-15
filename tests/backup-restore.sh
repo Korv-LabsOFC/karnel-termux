@@ -124,6 +124,22 @@ assert_backup_rejects_symlink_source_ancestors() (
   ! compgen -G "$BACKUP_DIR/*.tar.gz" >/dev/null
 )
 
+assert_backup_temp_files_are_unique() (
+  local root="$TEST_ROOT/temp-files" first second first_pid second_pid
+  setup_commands
+  setup_environment "$root"
+  load_commands
+
+  _backup_temp_file "$BACKUP_DIR" backup-stage >"$root/first" & first_pid=$!
+  _backup_temp_file "$BACKUP_DIR" backup-stage >"$root/second" & second_pid=$!
+  wait "$first_pid"
+  wait "$second_pid"
+  first=$(<"$root/first")
+  second=$(<"$root/second")
+  [[ "$first" != "$second" && -f "$first" && -f "$second" ]]
+  rm -f -- "$first" "$second"
+)
+
 assert_concurrent_backups_get_distinct_names() (
   local root="$TEST_ROOT/concurrent"
   setup_commands
@@ -308,6 +324,7 @@ tests=(
   assert_backup_and_snapshot_filter_secrets
   assert_invalid_snapshot_name_and_collection_failure
   assert_backup_rejects_symlink_source_ancestors
+  assert_backup_temp_files_are_unique
   assert_concurrent_backups_get_distinct_names
   assert_restore_merges_and_restores_dotfiles
   assert_restore_copy_failure_changes_nothing
