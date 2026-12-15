@@ -8,6 +8,7 @@ trap 'rm -rf "$TEST_ROOT"' EXIT
 export PREFIX="$TEST_ROOT/prefix"
 export KARNEL_CACHE="$TEST_ROOT/cache"
 export HOME="$TEST_ROOT/home"
+export KARNEL_DATA="$TEST_ROOT/data"
 export PATH="$PREFIX/bin:$PATH"
 mkdir -p "$PREFIX/bin" "$KARNEL_CACHE"
 
@@ -35,7 +36,7 @@ pkg() { :; }
 proot-distro() { return 0; }
 curl() {
   if [[ "$*" == *"releases/latest"* ]]; then
-    printf '%s\n' '"tag_name": "v1.0.0"'
+    printf '%s\n' '{"tag_name":"v1.0.0"}'
     return 0
   fi
   return 1
@@ -50,6 +51,55 @@ if ! install_railway; then
 fi
 grep -qF '# Karnel Railway PRoot wrapper' "$PREFIX/bin/railway" || {
   printf 'FAIL: Railway Proot wrapper was not created\n' >&2
+  exit 1
+}
+_railway_proot_wrapper_owned || {
+  printf 'FAIL: generated Railway wrapper was not recognized by its hash\n' >&2
+  exit 1
+}
+
+[[ "$RAILWAY_DATA_DIR" == "$TEST_ROOT/data/deploy/railway" ]] || {
+  printf 'FAIL: Railway data path escaped the temporary fixture\n' >&2
+  exit 1
+}
+printf '%s\n' 'third-party Railway data' >"$RAILWAY_DATA_DIR/third-party.txt"
+uninstall_railway
+[[ ! -e "$PREFIX/bin/railway" ]] || {
+  printf 'FAIL: managed Railway wrapper was not removed\n' >&2
+  exit 1
+}
+[[ -f "$RAILWAY_DATA_DIR/third-party.txt" ]] || {
+  printf 'FAIL: uninstall removed third-party Railway data\n' >&2
+  exit 1
+}
+
+cat >"$PREFIX/bin/railway" <<'EOF'
+#!/usr/bin/env bash
+# Karnel Railway PRoot wrapper
+printf '%s\n' 'third-party executable'
+EOF
+chmod +x "$PREFIX/bin/railway"
+uninstall_railway
+[[ -f "$PREFIX/bin/railway" ]] || {
+  printf 'FAIL: comment-only marker caused an unowned Railway command to be removed\n' >&2
+  exit 1
+}
+rm -f "$PREFIX/bin/railway" "$RAILWAY_DATA_DIR/third-party.txt"
+printf '%s\n' 'managed Railway data' >"$RAILWAY_DATA_DIR/managed.txt"
+_railway_write_data_metadata || {
+  printf 'FAIL: could not write Railway data ownership metadata\n' >&2
+  exit 1
+}
+printf '%s\n' 'modified Railway data' >"$RAILWAY_DATA_DIR/managed.txt"
+uninstall_railway
+[[ -f "$RAILWAY_DATA_DIR/managed.txt" ]] || {
+  printf 'FAIL: uninstall removed Railway data after its hash changed\n' >&2
+  exit 1
+}
+printf '%s\n' 'managed Railway data' >"$RAILWAY_DATA_DIR/managed.txt"
+uninstall_railway
+[[ ! -e "$RAILWAY_DATA_DIR" ]] || {
+  printf 'FAIL: intact Karnel-owned Railway data was not cleaned\n' >&2
   exit 1
 }
 
