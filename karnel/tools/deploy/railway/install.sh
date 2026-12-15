@@ -8,26 +8,38 @@ import "@/utils/version"
 LOG_FILE="${KARNEL_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/karnel}/install_deploy.log"
 RAILWAY_DATA_DIR="${KARNEL_DATA:-${XDG_DATA_HOME:-$HOME/.local/share}/karnel-data}/deploy/railway"
 _RAILWAY_MARKER="$PREFIX/share/karnel-installers/railway"
+_RAILWAY_WRAPPER_MARKER="$PREFIX/share/karnel-installers/railway-proot-wrapper"
 _RAILWAY_DATA_MARKER="$RAILWAY_DATA_DIR/.karnel-managed"
 _RAILWAY_DATA_MANIFEST="$RAILWAY_DATA_DIR/.karnel-manifest"
 _RAILWAY_DATA_INVENTORY="$RAILWAY_DATA_DIR/.karnel-inventory"
 
 _railway_data_inventory() {
-  find "$RAILWAY_DATA_DIR" -mindepth 1 \
-    ! -name '.karnel-managed' ! -name '.karnel-manifest' ! -name '.karnel-inventory' \
-    -printf '%y %P\n' | LC_ALL=C sort
+  (
+    set -o pipefail
+    cd "$RAILWAY_DATA_DIR" || exit 1
+    find . -mindepth 1 \
+      ! -path './.karnel-managed' ! -path './.karnel-manifest' ! -path './.karnel-inventory' \
+      -printf '%y %P\n' | LC_ALL=C sort
+  )
 }
 
 _railway_write_data_metadata() {
   mkdir -p "$RAILWAY_DATA_DIR" || return 1
   printf '%s\n' 'Karnel Railway CLI data' >"$_RAILWAY_DATA_MARKER" || return 1
   _railway_data_inventory >"$_RAILWAY_DATA_INVENTORY" || return 1
-  find "$RAILWAY_DATA_DIR" -type f \
-    ! -name '.karnel-managed' ! -name '.karnel-manifest' ! -name '.karnel-inventory' \
-    -exec sha256sum {} + | LC_ALL=C sort >"$_RAILWAY_DATA_MANIFEST"
+  (
+    set -o pipefail
+    cd "$RAILWAY_DATA_DIR" || exit 1
+    find . -type f \
+      ! -path './.karnel-managed' ! -path './.karnel-manifest' ! -path './.karnel-inventory' \
+      -exec sha256sum {} + | LC_ALL=C sort
+  ) >"$_RAILWAY_DATA_MANIFEST"
 }
 
 _railway_data_is_karnel_owned() {
+  local data_dir
+  [[ ! -L "$RAILWAY_DATA_DIR" && -d "$RAILWAY_DATA_DIR" ]] || return 1
+  data_dir=$(cd "$RAILWAY_DATA_DIR" && pwd -P) || return 1
   [ -f "$_RAILWAY_DATA_MARKER" ] && [ -f "$_RAILWAY_DATA_MANIFEST" ] && [ -f "$_RAILWAY_DATA_INVENTORY" ] &&
     [ "$(<"$_RAILWAY_DATA_MARKER")" = 'Karnel Railway CLI data' ] &&
     cmp -s "$_RAILWAY_DATA_INVENTORY" <(_railway_data_inventory) &&
@@ -35,7 +47,19 @@ _railway_data_is_karnel_owned() {
     # sha256sum -c exits 1 on an empty file - which made the very directory this
     # installer had just claimed look foreign, so every retry was refused.
     { [ ! -s "$_RAILWAY_DATA_MANIFEST" ] ||
-      (cd / && sha256sum -c "$_RAILWAY_DATA_MANIFEST" >/dev/null 2>&1); }
+      (cd "$data_dir" && sha256sum -c "$data_dir/.karnel-manifest" >/dev/null 2>&1); }
+}
+
+_railway_proot_data_is_karnel_owned() {
+  [ -f "$RAILWAY_DATA_DIR/.karnel-proot" ] && _railway_data_is_karnel_owned
+}
+
+_railway_proot_data_can_be_managed() {
+  [[ ! -L "$RAILWAY_DATA_DIR" ]] || return 1
+  [[ -e "$RAILWAY_DATA_DIR" ]] || return 0
+  [[ -d "$RAILWAY_DATA_DIR" ]] || return 1
+  _railway_data_is_karnel_owned && return 0
+  [[ -z "$(_railway_data_inventory)" ]]
 }
 
 _railway_mark_install() {
@@ -50,10 +74,23 @@ _railway_command_is_karnel_owned() {
 }
 
 _railway_proot_wrapper_owned() {
-  [[ -f "$PREFIX/bin/railway" ]] && grep -qF '# Karnel Railway PRoot wrapper' "$PREFIX/bin/railway"
+  [[ -f "$PREFIX/bin/railway" && -f "$_RAILWAY_WRAPPER_MARKER" ]] &&
+    [ "$(sha256sum "$PREFIX/bin/railway" 2>/dev/null)" = "$(<"$_RAILWAY_WRAPPER_MARKER")" ]
+}
+
+_railway_mark_proot_wrapper() {
+  mkdir -p "$(dirname "$_RAILWAY_WRAPPER_MARKER")" || return 1
+  local temporary
+  temporary="$(mktemp "${_RAILWAY_WRAPPER_MARKER}.XXXXXX")" || return 1
+  sha256sum "$PREFIX/bin/railway" >"$temporary" || { rm -f "$temporary"; return 1; }
+  mv -f "$temporary" "$_RAILWAY_WRAPPER_MARKER" || { rm -f "$temporary"; return 1; }
 }
 
 _railway_install_proot() {
+  if ! _railway_proot_data_can_be_managed; then
+    log_error "Refusing to modify unowned Railway data: $RAILWAY_DATA_DIR"
+    return 1
+  fi
   if ! command -v proot-distro >/dev/null 2>&1; then
     pkg install -y proot-distro &>>"$LOG_FILE" || return 1
   fi
@@ -66,8 +103,6 @@ _railway_install_proot() {
   if [[ -e "$PREFIX/bin/railway" || -L "$PREFIX/bin/railway" ]]; then
     if _railway_proot_wrapper_owned; then
       :
-    elif [[ -L "$PREFIX/bin/railway" && ! -e "$PREFIX/bin/railway" ]]; then
-      rm -f "$PREFIX/bin/railway"
     else
       log_error "Refusing to replace unowned railway command: $PREFIX/bin/railway"
       return 1
@@ -85,7 +120,9 @@ exec proot-distro login --termux-home ubuntu -- /usr/bin/railway "\$@"
 WRAPPER
   chmod 755 "$temporary"
   mv -f "$temporary" "$PREFIX/bin/railway" || { rm -f "$temporary"; return 1; }
-  : >"$RAILWAY_DATA_DIR/.karnel-proot"
+  : >"$RAILWAY_DATA_DIR/.karnel-proot" || return 1
+  _railway_write_data_metadata || return 1
+  _railway_mark_proot_wrapper || return 1
 }
 
 _install_railway_manual() {
@@ -181,7 +218,7 @@ install_railway() {
 
   log_info "Installing Railway CLI..."
 
-  mkdir -p "$(dirname "$LOG_FILE")" "$RAILWAY_DATA_DIR"
+  mkdir -p "$(dirname "$LOG_FILE")"
 
   # npm exits 0 here even though it never produced a runnable command: the
   # package's postinstall downloads the real binary, and Karnel's npm policy
@@ -220,7 +257,12 @@ uninstall_railway() {
   if _railway_proot_wrapper_owned; then
     proot-distro login ubuntu -- npm uninstall -g @railway/cli &>>"$LOG_FILE" || true
     rm -f "$PREFIX/bin/railway"
-    [[ -f "$RAILWAY_DATA_DIR/.karnel-proot" ]] && rm -rf "$RAILWAY_DATA_DIR"
+    rm -f "$_RAILWAY_WRAPPER_MARKER"
+    if _railway_proot_data_is_karnel_owned; then
+      rm -rf "$RAILWAY_DATA_DIR"
+    else
+      log_warn "Keeping Railway data that is unowned or has changed: $RAILWAY_DATA_DIR"
+    fi
     log_success "Railway CLI uninstalled"
     return 0
   fi
