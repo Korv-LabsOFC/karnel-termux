@@ -260,7 +260,8 @@ karnel stats --json
 The default command prints the system overview for people. `--json` emits a
 single JSON object for scripts, including the Karnel version and paths, runtime
 tool versions, installed-module and managed-tool counts, disk usage, and the
-available tool count by module.
+available tool count by module. The disk-usage `Total` sums the framework, data,
+and cache sizes; it excludes `Config`.
 
 ---
 
