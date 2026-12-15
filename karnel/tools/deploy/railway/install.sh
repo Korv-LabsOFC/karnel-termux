@@ -14,21 +14,32 @@ _RAILWAY_DATA_MANIFEST="$RAILWAY_DATA_DIR/.karnel-manifest"
 _RAILWAY_DATA_INVENTORY="$RAILWAY_DATA_DIR/.karnel-inventory"
 
 _railway_data_inventory() {
-  find "$RAILWAY_DATA_DIR" -mindepth 1 \
-    ! -name '.karnel-managed' ! -name '.karnel-manifest' ! -name '.karnel-inventory' \
-    -printf '%y %P\n' | LC_ALL=C sort
+  (
+    set -o pipefail
+    cd "$RAILWAY_DATA_DIR" || exit 1
+    find . -mindepth 1 \
+      ! -path './.karnel-managed' ! -path './.karnel-manifest' ! -path './.karnel-inventory' \
+      -printf '%y %P\n' | LC_ALL=C sort
+  )
 }
 
 _railway_write_data_metadata() {
   mkdir -p "$RAILWAY_DATA_DIR" || return 1
   printf '%s\n' 'Karnel Railway CLI data' >"$_RAILWAY_DATA_MARKER" || return 1
   _railway_data_inventory >"$_RAILWAY_DATA_INVENTORY" || return 1
-  find "$RAILWAY_DATA_DIR" -type f \
-    ! -name '.karnel-managed' ! -name '.karnel-manifest' ! -name '.karnel-inventory' \
-    -exec sha256sum {} + | LC_ALL=C sort >"$_RAILWAY_DATA_MANIFEST"
+  (
+    set -o pipefail
+    cd "$RAILWAY_DATA_DIR" || exit 1
+    find . -type f \
+      ! -path './.karnel-managed' ! -path './.karnel-manifest' ! -path './.karnel-inventory' \
+      -exec sha256sum {} + | LC_ALL=C sort
+  ) >"$_RAILWAY_DATA_MANIFEST"
 }
 
 _railway_data_is_karnel_owned() {
+  local data_dir
+  [[ ! -L "$RAILWAY_DATA_DIR" && -d "$RAILWAY_DATA_DIR" ]] || return 1
+  data_dir=$(cd "$RAILWAY_DATA_DIR" && pwd -P) || return 1
   [ -f "$_RAILWAY_DATA_MARKER" ] && [ -f "$_RAILWAY_DATA_MANIFEST" ] && [ -f "$_RAILWAY_DATA_INVENTORY" ] &&
     [ "$(<"$_RAILWAY_DATA_MARKER")" = 'Karnel Railway CLI data' ] &&
     cmp -s "$_RAILWAY_DATA_INVENTORY" <(_railway_data_inventory) &&
@@ -36,7 +47,7 @@ _railway_data_is_karnel_owned() {
     # sha256sum -c exits 1 on an empty file - which made the very directory this
     # installer had just claimed look foreign, so every retry was refused.
     { [ ! -s "$_RAILWAY_DATA_MANIFEST" ] ||
-      (cd / && sha256sum -c "$_RAILWAY_DATA_MANIFEST" >/dev/null 2>&1); }
+      (cd "$data_dir" && sha256sum -c "$data_dir/.karnel-manifest" >/dev/null 2>&1); }
 }
 
 _railway_proot_data_is_karnel_owned() {

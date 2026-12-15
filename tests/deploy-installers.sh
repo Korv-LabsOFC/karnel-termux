@@ -62,14 +62,63 @@ _railway_proot_wrapper_owned || {
   printf 'FAIL: Railway data path escaped the temporary fixture\n' >&2
   exit 1
 }
-printf '%s\n' 'third-party Railway data' >"$RAILWAY_DATA_DIR/third-party.txt"
+mkdir -p "$RAILWAY_DATA_DIR/nested"
+for metadata in .karnel-managed .karnel-manifest .karnel-inventory; do
+  printf 'third-party nested %s\n' "$metadata" >"$RAILWAY_DATA_DIR/nested/$metadata"
+done
 uninstall_railway
 [[ ! -e "$PREFIX/bin/railway" ]] || {
-  printf 'FAIL: managed Railway wrapper was not removed\n' >&2
+  printf 'FAIL: managed Railway wrapper was not removed after data changed\n' >&2
   exit 1
 }
-[[ -f "$RAILWAY_DATA_DIR/third-party.txt" ]] || {
-  printf 'FAIL: uninstall removed third-party Railway data\n' >&2
+for metadata in .karnel-managed .karnel-manifest .karnel-inventory; do
+  [[ -f "$RAILWAY_DATA_DIR/nested/$metadata" ]] || {
+    printf 'FAIL: uninstall removed nested third-party metadata $metadata\n' >&2
+    exit 1
+  }
+  rm -f "$RAILWAY_DATA_DIR/nested/$metadata"
+done
+rmdir "$RAILWAY_DATA_DIR/nested"
+uninstall_railway
+[[ ! -e "$RAILWAY_DATA_DIR" ]] || {
+  printf 'FAIL: intact Railway data was not cleaned after nested files were removed\n' >&2
+  exit 1
+}
+if ! install_railway; then
+  printf 'FAIL: Railway Proot reinstall failed after the nested-metadata fixture\n' >&2
+  exit 1
+fi
+_railway_proot_wrapper_owned || {
+  printf 'FAIL: reinstalled Railway wrapper was not recognized by its hash\n' >&2
+  exit 1
+}
+
+cp "$PREFIX/bin/railway" "$TEST_ROOT/managed-railway-wrapper"
+printf '%s\n' '# post-install local change' >>"$PREFIX/bin/railway"
+printf '%s\n' 'third-party Railway data' >"$RAILWAY_DATA_DIR/third-party.txt"
+if _railway_proot_wrapper_owned; then
+  printf 'FAIL: modified Railway wrapper still matched its ownership hash\n' >&2
+  exit 1
+fi
+uninstall_railway
+[[ -f "$PREFIX/bin/railway" && -f "$RAILWAY_DATA_DIR/third-party.txt" ]] || {
+  printf 'FAIL: uninstall removed a changed wrapper or third-party Railway data\n' >&2
+  exit 1
+}
+if _railway_install_proot; then
+  printf 'FAIL: PRoot install accepted a non-empty unowned Railway data directory\n' >&2
+  exit 1
+fi
+[[ -f "$PREFIX/bin/railway" && -f "$RAILWAY_DATA_DIR/third-party.txt" ]] || {
+  printf 'FAIL: refused PRoot install modified unowned Railway files\n' >&2
+  exit 1
+}
+
+cp "$TEST_ROOT/managed-railway-wrapper" "$PREFIX/bin/railway"
+rm -f "$RAILWAY_DATA_DIR/third-party.txt"
+uninstall_railway
+[[ ! -e "$PREFIX/bin/railway" && ! -e "$RAILWAY_DATA_DIR" ]] || {
+  printf 'FAIL: intact Karnel-owned Railway wrapper and data were not cleaned\n' >&2
   exit 1
 }
 
@@ -84,7 +133,9 @@ uninstall_railway
   printf 'FAIL: comment-only marker caused an unowned Railway command to be removed\n' >&2
   exit 1
 }
-rm -f "$PREFIX/bin/railway" "$RAILWAY_DATA_DIR/third-party.txt"
+rm -f "$PREFIX/bin/railway"
+mkdir -p "$RAILWAY_DATA_DIR"
+: >"$RAILWAY_DATA_DIR/.karnel-proot"
 printf '%s\n' 'managed Railway data' >"$RAILWAY_DATA_DIR/managed.txt"
 _railway_write_data_metadata || {
   printf 'FAIL: could not write Railway data ownership metadata\n' >&2
@@ -102,6 +153,31 @@ uninstall_railway
   printf 'FAIL: intact Karnel-owned Railway data was not cleaned\n' >&2
   exit 1
 }
+
+mkdir -p "$(dirname "$RAILWAY_DATA_DIR")" "$TEST_ROOT/third-party-data"
+printf '%s\n' 'outside Railway data' >"$TEST_ROOT/third-party-data/keep.txt"
+ln -s "$TEST_ROOT/third-party-data" "$RAILWAY_DATA_DIR"
+if _railway_install_proot; then
+  printf 'FAIL: PRoot install accepted a symlinked Railway data path\n' >&2
+  exit 1
+fi
+uninstall_railway
+[[ -L "$RAILWAY_DATA_DIR" && -f "$TEST_ROOT/third-party-data/keep.txt" ]] || {
+  printf 'FAIL: unowned Railway data symlink or its target was changed\n' >&2
+  exit 1
+}
+rm -f "$RAILWAY_DATA_DIR"
+
+printf '%s\n' 'not a directory' >"$RAILWAY_DATA_DIR"
+if _railway_install_proot; then
+  printf 'FAIL: PRoot install accepted a non-directory Railway data path\n' >&2
+  exit 1
+fi
+[[ -f "$RAILWAY_DATA_DIR" && "$(<"$RAILWAY_DATA_DIR")" == 'not a directory' ]] || {
+  printf 'FAIL: PRoot install changed a non-directory Railway data path\n' >&2
+  exit 1
+}
+rm -f "$RAILWAY_DATA_DIR"
 
 source "$ROOT_DIR/karnel/utils/install.sh"
 source "$ROOT_DIR/karnel/tools/deploy/vercel/install.sh"
