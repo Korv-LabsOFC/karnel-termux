@@ -193,7 +193,8 @@ uninstall_supabase() {
   fi
   if ! _supabase_is_owned; then
     log_warn "Preserving supabase not managed by Karnel"
-    return 2
+    # A preserved binary was not uninstalled; keep the central module marker.
+    return 1
   fi
   log_info "Removing supabase..."
   rm -f "$_SUPABASE_BIN" "$_SUPABASE_MARKER"
