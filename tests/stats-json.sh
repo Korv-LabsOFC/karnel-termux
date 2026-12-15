@@ -92,6 +92,22 @@ default_text=$(HOME="$TEST_ROOT/cli-home" \
   bash "$ROOT_DIR/karnel/bin/karnel" stats)
 [[ "$default_text" == *"KARNEL STATS"* ]] || fail "default stats output changed"
 
+D_CYAN=
+NC=
+log_info() { printf '%s\n' "$*"; }
+du() {
+  if [[ "${1:-}" == "-sch" ]]; then
+    printf '20K framework\n8K data\n4K cache\n32K total\n'
+  elif [[ "$#" -gt 2 ]]; then
+    printf '20K framework\n8K data\n4K cache\n'
+  else
+    printf '1K %s\n' "${2:-}"
+  fi
+}
+disk_text=$(_stats_disk)
+[[ "$disk_text" == *"Total:"*"32K"* ]] || fail "text stats total did not sum framework, data, and cache"
+unset -f du log_info
+
 usage_status=0
 stats_main --unknown >/dev/null 2>&1 || usage_status=$?
 [[ "$usage_status" == 2 ]] || fail "unknown stats option did not return status 2"

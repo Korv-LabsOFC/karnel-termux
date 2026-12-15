@@ -136,7 +136,7 @@ _stats_disk() {
   printf "  ${D_CYAN}%-14s${NC} %s\n" "Config:" "${config_size:-0}"
 
   local total_storage
-  total_storage=$(du -sh "$KARNEL_PATH/.." "${KARNEL_DATA:-$HOME/.local/share/karnel-data}" "$KARNEL_CACHE" 2>/dev/null | tail -1 | awk '{print $1}')
+  total_storage=$(du -sch "$KARNEL_PATH/.." "${KARNEL_DATA:-$HOME/.local/share/karnel-data}" "$KARNEL_CACHE" 2>/dev/null | tail -1 | awk '{print $1}')
   echo
   printf "  ${D_CYAN}%-14s${NC} %s\n" "Total:" "${total_storage:-unknown}"
 }
