@@ -110,6 +110,25 @@ assert_failure "unknown start target" start_main missing
 assert_failure "unknown list target" list_main missing
 assert_failure "mixed list target" list_main lang missing
 
+# Show accepts a valid tool name containing '..' but rejects traversal.
+(
+  show_root="$TEST_ROOT/show-root"
+  mkdir -p "$show_root/tools/demo/foo..bar" "$show_root/outside"
+  printf '%s\n' '# Dot-dot docs' >"$show_root/tools/demo/foo..bar/README.md"
+  printf '%s\n' '# Outside docs' >"$show_root/outside/README.md"
+  KARNEL_PATH="$show_root"
+  import() { :; }
+  glow() { cat "$1"; }
+  # shellcheck source=../karnel/cli/commands/show.sh
+  source "$ROOT_DIR/karnel/cli/commands/show.sh"
+  show_output=$(show_main demo --foo..bar) || fail "show rejected a valid '..' name"
+  [[ "$show_output" == *"Dot-dot docs"* ]] || fail "show omitted the valid tool documentation"
+  if show_main demo --../../outside >/dev/null 2>&1; then
+    fail "show allowed traversal outside tools"
+  fi
+)
+((pass += 2))
+
 # Fallback option dispatches the Karnel-specific update target.
 tui_root="$TEST_ROOT/tui-root"
 mkdir -p "$tui_root/utils"
