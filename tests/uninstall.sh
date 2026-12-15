@@ -167,6 +167,48 @@ for module in ai auto db deploy dev editor games lang network npm osint ui utils
   fi
 done
 
+test_unmanaged_supabase_preserves_module_state() (
+  local rc=0 bin marker
+
+  PREFIX="$TEST_ROOT/supabase-prefix"
+  KARNEL_DATA="$TEST_ROOT/supabase-data"
+  HOME="$TEST_ROOT/supabase-home"
+  export PREFIX KARNEL_DATA HOME
+  bin="$PREFIX/bin/supabase"
+  marker="$KARNEL_DATA/supabase/.installed"
+  mkdir -p "${bin%/*}" "${marker%/*}"
+  printf '#!/bin/sh\nexit 0\n' >"$bin"
+  chmod +x "$bin"
+  : >"$marker"
+
+  import() { :; }
+  log_info() { :; }
+  log_warn() { :; }
+  log_error() { :; }
+  log_success() { :; }
+  # shellcheck source=../karnel/utils/tools.sh
+  source "$ROOT_DIR/karnel/utils/tools.sh"
+  # shellcheck source=../karnel/cli/commands/uninstall.sh
+  source "$ROOT_DIR/karnel/cli/commands/uninstall.sh"
+
+  import() {
+    if [[ "$1" == "@/tools/deploy/supabase/install" ]]; then
+      source "$ROOT_DIR/karnel/tools/deploy/supabase/install.sh"
+    fi
+  }
+  uninstall_main supabase || rc=$?
+  [[ $rc -eq 1 && -f "$bin" && -f "$marker" ]] || return 1
+
+  rm -f "$bin"
+  rc=0
+  uninstall_main supabase || rc=$?
+  [[ $rc -eq 0 && ! -e "$marker" ]]
+)
+if ! test_unmanaged_supabase_preserves_module_state; then
+  printf 'FAIL: unmanaged Supabase uninstall changed module state\n' >&2
+  exit 1
+fi
+
 test_shell_uninstall_without_sentinel() (
   local called=0 rc=0
 
@@ -200,4 +242,4 @@ if ! test_shell_uninstall_without_sentinel; then
   exit 1
 fi
 
-printf 'Uninstall contracts: 18 passed\n'
+printf 'Uninstall contracts: 19 passed\n'
