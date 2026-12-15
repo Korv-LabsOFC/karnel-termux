@@ -4,6 +4,19 @@ import "@/utils/log"
 import "@/utils/colors"
 import "@/utils/compat"
 
+_doctor_fix_is_destructive() {
+  case "${1:-}" in
+    _fix_ai_install|_fix_proot_ubuntu|_fix_disk_cleanup|_fix_broken_symlinks|\
+      _fix_apt_cache|_fix_npm_cache|_fix_pip_cache|_fix_pycache|\
+      _fix_pip_check|_fix_ssh_key|_fix_script_symlinks)
+      return 0
+      ;;
+    *)
+      return 1
+      ;;
+  esac
+}
+
 doctor_main() {
   local subcommand="${1:-termux}"
   case "$subcommand" in
@@ -668,6 +681,7 @@ doctor_termux() {
   local script_ok=0 script_warn=0 script_err=0
   local found_symlink_issues=false found_shebang_issues=false
   local found_perm_issues=false found_missing_issues=false found_stale_issues=false
+  local -a symlink_replacements=()
 
   for module_dir in "$KARNEL_PATH/tools/"*/; do
     local module_name
@@ -685,7 +699,7 @@ doctor_termux() {
 
       for bin_name in $bin_names; do
         local bin_path="$PREFIX/bin/$bin_name"
-        local tool_script="$tool_dir/$bin_name.py"
+        local tool_script="${tool_dir%/}/$bin_name.py"
 
         if [[ -L "$bin_path" ]]; then
           local target
@@ -697,6 +711,7 @@ doctor_termux() {
             log_info "$bin_name: managed outside Karnel python payloads (→ $target)"
           else
             log_warn "$bin_name: symlink target changed (→ $target, expected $tool_script)"
+            symlink_replacements+=("$bin_path -> $target (replacement: $tool_script)")
             ((script_warn++)); found_symlink_issues=true
           fi
 
@@ -736,7 +751,12 @@ doctor_termux() {
 
   if $found_symlink_issues; then
     fix_commands+=("_fix_script_symlinks")
-    fix_descriptions+=("Fix all Karnel tool symlinks")
+    local symlink_replacement_details=""
+    local symlink_replacement
+    for symlink_replacement in "${symlink_replacements[@]}"; do
+      symlink_replacement_details+="${symlink_replacement_details:+; }$symlink_replacement"
+    done
+    fix_descriptions+=("Replace Karnel tool symlink(s): $symlink_replacement_details")
     fix_callbacks+=("_fix_script_symlinks")
   fi
   if $found_shebang_issues; then
@@ -1483,18 +1503,6 @@ doctor_termux() {
     fi
     if [[ "$confirm" == "y" ]]; then
       echo
-      local -A DESTRUCTIVE_FIXES=(
-        [_fix_ai_install]=1
-        [_fix_proot_ubuntu]=1
-        [_fix_disk_cleanup]=1
-        [_fix_broken_symlinks]=1
-        [_fix_apt_cache]=1
-        [_fix_npm_cache]=1
-        [_fix_pip_cache]=1
-        [_fix_pycache]=1
-        [_fix_pip_check]=1
-        [_fix_ssh_key]=1
-      )
       for ((i=0; i<${#fix_commands[@]}; i++)); do
         log_info "Fixing: ${fix_descriptions[$i]}..."
         local callback="${fix_callbacks[$i]:-}"
@@ -1505,7 +1513,7 @@ doctor_termux() {
         # interactive --fix session they require an explicit confirmation; in a
         # non-interactive one they are skipped (fail-closed) to avoid wiping
         # caches, reinstalling packages or deleting unrelated software.
-        if [[ -n "$callback" && -n "${DESTRUCTIVE_FIXES[$callback]:-}" ]]; then
+        if [[ -n "$callback" ]] && _doctor_fix_is_destructive "$callback"; then
           if $FIX_MODE; then
             if [[ -t 0 && "${KARNEL_AUTO:-0}" != "1" ]]; then
               read_confirm "DANGEROUS: ${fix_descriptions[$i]}. Apply?" apply_this n
