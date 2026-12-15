@@ -104,7 +104,7 @@ _karnel_completions() {
       ;;
     plugin)
       if [[ $cword -eq 2 ]]; then
-        COMPREPLY=($(compgen -W "install remove uninstall update list ls search create scaffold" -- "$cur"))
+        COMPREPLY=($(compgen -W "install remove uninstall update enable disable config list ls search create scaffold" -- "$cur"))
       elif [[ "$prev" == "--capability" ]]; then
         COMPREPLY=($(compgen -W "network filesystem-read filesystem-write process environment" -- "$cur"))
       else

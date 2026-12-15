@@ -42,6 +42,12 @@ zsh_commands=$(sed -n '/^_karnel_commands()/,/^}/s/^    '\''\([^:]*\):.*$/\1/p' 
 assert_same_words "Bash top-level commands" "$expected_commands" "$bash_commands"
 assert_same_words "Zsh top-level commands" "$expected_commands" "$zsh_commands"
 
+expected_plugin_commands=$(sed -n '/^  case "\$subcmd" in$/,/^  \*)$/p' "$ROOT_DIR/karnel/cli/commands/plugin.sh" | sed -nE 's/^[[:space:]]*([[:alnum:]_|-]+)\)$/\1/p' | tr '|' ' ')
+bash_plugin_commands=$(sed -n '/^    plugin)/,/^    backup)/p' "$BASH_COMPLETION" | sed -n 's/.*compgen -W "\([^"]*\)".*/\1/p' | sed -n '1p')
+zsh_plugin_commands=$(sed -n '/^    plugin)/,/^    backup)/p' "$ZSH_COMPLETION" | sed -n 's/.*_karnel_add "\([^"]*\)".*/\1/p' | sed -n '1p')
+assert_same_words "Bash plugin subcommands" "$expected_plugin_commands" "$bash_plugin_commands"
+assert_same_words "Zsh plugin subcommands" "$expected_plugin_commands" "$zsh_plugin_commands"
+
 expected_modules=""
 for module_file in "$ROOT_DIR"/karnel/modules/*.sh; do
   module_name=${module_file##*/}
