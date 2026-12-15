@@ -62,7 +62,13 @@ _railway_proot_wrapper_owned || {
   printf 'FAIL: Railway data path escaped the temporary fixture\n' >&2
   exit 1
 }
+# Inventory the directory first so the nested markers, not the new directory,
+# are what invalidate ownership.
 mkdir -p "$RAILWAY_DATA_DIR/nested"
+_railway_write_data_metadata || {
+  printf 'FAIL: could not inventory the nested Railway fixture\n' >&2
+  exit 1
+}
 for metadata in .karnel-managed .karnel-manifest .karnel-inventory; do
   printf 'third-party nested %s\n' "$metadata" >"$RAILWAY_DATA_DIR/nested/$metadata"
 done
@@ -78,7 +84,8 @@ for metadata in .karnel-managed .karnel-manifest .karnel-inventory; do
   }
   rm -f "$RAILWAY_DATA_DIR/nested/$metadata"
 done
-rmdir "$RAILWAY_DATA_DIR/nested"
+# Keep the inventoried directory so removing the marker files restores the
+# original ownership snapshot before the cleanup assertion.
 uninstall_railway
 [[ ! -e "$RAILWAY_DATA_DIR" ]] || {
   printf 'FAIL: intact Railway data was not cleaned after nested files were removed\n' >&2
