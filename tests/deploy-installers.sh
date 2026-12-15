@@ -149,6 +149,10 @@ chmod +x "$symlink_target"
 ln -s "$symlink_target" "$PREFIX/bin/railway"
 mkdir -p "$(dirname "$_RAILWAY_WRAPPER_MARKER")"
 sha256sum "$PREFIX/bin/railway" >"$_RAILWAY_WRAPPER_MARKER"
+_railway_proot_wrapper_owned || {
+  printf 'FAIL: symlinked Railway wrapper with a matching hash was rejected\n' >&2
+  exit 1
+}
 printf '%s\n' '# post-install local change' >>"$symlink_target"
 cp "$symlink_target" "$TEST_ROOT/railway-symlink-target-expected"
 cp "$_RAILWAY_WRAPPER_MARKER" "$TEST_ROOT/railway-wrapper-marker-expected"
