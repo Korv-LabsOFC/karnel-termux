@@ -102,7 +102,32 @@ _plugin_install_main() {
   install_plugin "$target" "$unsafe_flag"
 }
 
+_plugin_run_locked() {
+  local name="$1"
+  local handler="$2"
+  local status=0
+  shift 2
+
+  _plugin_validate_name "$name" || return 1
+  _plugin_require_jq || return 1
+  _plugin_prepare_plugins_dir || return 1
+  _plugin_acquire_plugin_lock "$name" || return 1
+  if "$handler" "$@"; then
+    status=0
+  else
+    status=$?
+  fi
+  if ! _plugin_release_plugin_lock; then
+    status=1
+  fi
+  return "$status"
+}
+
 _plugin_enable() {
+  _plugin_run_locked "${1:-}" _plugin_enable_unlocked "$@"
+}
+
+_plugin_enable_unlocked() {
   local name="$1"
   local plugin_dir plugin_root
 
@@ -124,6 +149,10 @@ _plugin_enable() {
 }
 
 _plugin_disable() {
+  _plugin_run_locked "${1:-}" _plugin_disable_unlocked "$@"
+}
+
+_plugin_disable_unlocked() {
   local name="$1"
   local plugin_dir plugin_root
 
@@ -145,6 +174,14 @@ _plugin_disable() {
 }
 
 _plugin_config_main() {
+  if [[ $# -eq 0 ]]; then
+    _plugin_config_unlocked "$@"
+    return $?
+  fi
+  _plugin_run_locked "$1" _plugin_config_unlocked "$@"
+}
+
+_plugin_config_unlocked() {
   if [[ $# -eq 0 ]]; then
     log_error "Usage: karnel plugin config <name> [key] [value]"
     log_info "  karnel plugin config <name>           Show all config"

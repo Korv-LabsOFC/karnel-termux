@@ -547,6 +547,62 @@ test_dispatch_preserves_plugin_exit_code() {
   [[ "$output" == *"failure"* && "$output" != *"Command not found"* ]]
 }
 
+test_update_and_reinstall_preserve_plugin_user_state() {
+  reset_state
+  create_plugin_repo lifecycle preferences preferences-plugin 1.0.0 preferences-command before 0
+  write_registry "$(registry_entry lifecycle preferences)"
+  install_plugin preferences-plugin >/dev/null
+  karnel_main plugin disable preferences-plugin >/dev/null
+  karnel_main plugin config preferences-plugin greeting preserved >/dev/null
+
+  update_plugin_repo lifecycle preferences preferences-plugin 1.1.0 preferences-command after-update 0
+  write_registry "$(registry_entry lifecycle preferences)"
+  update_plugin preferences-plugin >/dev/null
+
+  local metadata="$PLUGINS_DIR/preferences-plugin/.karnel-install.json"
+  [[ "$(jq -r '.enabled' "$metadata")" == "false" ]] || return 1
+  [[ "$(jq -r '.config.greeting' "$metadata")" == "preserved" ]] || return 1
+  if _plugin_is_enabled "$PLUGINS_DIR/preferences-plugin"; then
+    return 1
+  fi
+
+  update_plugin_repo lifecycle preferences preferences-plugin 1.2.0 preferences-command after-reinstall 0
+  write_registry "$(registry_entry lifecycle preferences)"
+  reinstall_plugin preferences-plugin >/dev/null
+
+  [[ "$(jq -r '.enabled' "$metadata")" == "false" ]] || return 1
+  [[ "$(jq -r '.config.greeting' "$metadata")" == "preserved" ]]
+}
+
+test_plugin_state_mutations_respect_active_operation_lock() {
+  reset_state
+  create_plugin_repo locking state locked-state-plugin 1.0.0 locked-state-command locked 0
+  write_registry "$(registry_entry locking state)"
+  install_plugin locked-state-plugin >/dev/null
+
+  local metadata="$PLUGINS_DIR/locked-state-plugin/.karnel-install.json"
+  local before
+  before="$(cat "$metadata")"
+  mkdir "$PLUGINS_DIR/.karnel-lock-locked-state-plugin"
+  printf '%s\n' "${BASHPID:-$$}" >"$PLUGINS_DIR/.karnel-lock-locked-state-plugin/pid"
+
+  if karnel_main plugin disable locked-state-plugin >/dev/null 2>&1; then
+    return 1
+  fi
+  if karnel_main plugin enable locked-state-plugin >/dev/null 2>&1; then
+    return 1
+  fi
+  if karnel_main plugin config locked-state-plugin greeting changed >/dev/null 2>&1; then
+    return 1
+  fi
+  [[ "$(cat "$metadata")" == "$before" ]] || return 1
+
+  rm -rf -- "$PLUGINS_DIR/.karnel-lock-locked-state-plugin"
+  karnel_main plugin disable locked-state-plugin >/dev/null
+  karnel_main plugin config locked-state-plugin greeting changed >/dev/null
+  [[ "$(jq -r '.enabled' "$metadata")" == "false" && "$(jq -r '.config.greeting' "$metadata")" == "changed" ]]
+}
+
 test_update_is_atomic_and_records_new_commit() {
   reset_state
   create_plugin_repo lifecycle update update-plugin 1.0.0 update-command version-one 0
@@ -669,6 +725,8 @@ run_test "create works and legacy module does not clone Karnel" test_create_and_
 run_test "path traversal is rejected" test_path_traversal_is_rejected
 run_test "plugin command collisions are blocked" test_command_collisions_are_blocked
 run_test "dispatcher preserves command exit code" test_dispatch_preserves_plugin_exit_code
+run_test "plugin update and reinstall preserve disabled state and config" test_update_and_reinstall_preserve_plugin_user_state
+run_test "plugin state mutations respect active operation lock" test_plugin_state_mutations_respect_active_operation_lock
 run_test "approved update is atomic and records commit" test_update_is_atomic_and_records_new_commit
 run_test "reinstall uses validated replacement" test_reinstall_uses_validated_replacement
 run_test "removal stays inside plugin directory" test_secure_removal_and_symlink_guard
