@@ -62,8 +62,8 @@ backup_run() {
 
   local tmp archive_tmp checksum_tmp
   tmp=$(mktemp -d "${TMPDIR:-${KARNEL_CACHE:-$HOME/.cache/karnel}}/karnel-XXXXXX") || { _backup_release_output; return 1; }
-  archive_tmp="$BACKUP_DIR/.$(basename "$file").$$.tmp"
-  checksum_tmp="$archive_tmp.sha256"
+  archive_tmp=$(_backup_temp_file "$BACKUP_DIR" backup-archive) || { rm -rf -- "$tmp"; _backup_release_output; return 1; }
+  checksum_tmp=$(_backup_temp_file "$BACKUP_DIR" backup-checksum) || { rm -rf -- "$tmp" "$archive_tmp"; _backup_release_output; return 1; }
   if ! _backup_collect_payload "$tmp"; then
     rm -rf -- "$tmp" "$archive_tmp" "$checksum_tmp"
     rmdir -- "$lock" 2>/dev/null || true
@@ -86,7 +86,7 @@ backup_run() {
   rm -rf -- "$tmp"
 
   local size checksum
-  checksum=$(sha256sum "$archive_tmp" 2>/dev/null) || { rm -f -- "$archive_tmp"; _backup_release_output; return 1; }
+  checksum=$(sha256sum "$archive_tmp" 2>/dev/null) || { rm -f -- "$archive_tmp" "$checksum_tmp"; _backup_release_output; return 1; }
   checksum=${checksum%% *}
   if ! printf '%s  %s\n' "$checksum" "$(basename "$file")" >"$checksum_tmp" ||
      ! mv -- "$archive_tmp" "$file" || ! mv -- "$checksum_tmp" "$file.sha256"; then
@@ -132,8 +132,8 @@ backup_snapshot() {
 
   local tmp archive_tmp checksum_tmp checksum
   tmp=$(mktemp -d "${TMPDIR:-${KARNEL_CACHE:-$HOME/.cache/karnel}}/karnel-XXXXXX") || { _backup_release_output; return 1; }
-  archive_tmp="$BACKUP_DIR/.$(basename "$file").$$.tmp"
-  checksum_tmp="$archive_tmp.sha256"
+  archive_tmp=$(_backup_temp_file "$BACKUP_DIR" snapshot-archive) || { rm -rf -- "$tmp"; _backup_release_output; return 1; }
+  checksum_tmp=$(_backup_temp_file "$BACKUP_DIR" snapshot-checksum) || { rm -rf -- "$tmp" "$archive_tmp"; _backup_release_output; return 1; }
   if ! _backup_collect_payload "$tmp" ||
      ! printf '%s\n%s\n' "$ts" "$name" >"$tmp/metadata/snapshot" ||
      ! tar -czf "$archive_tmp" -C "$tmp" . 2>/dev/null; then
@@ -144,7 +144,7 @@ backup_snapshot() {
     return 1
   fi
   rm -rf -- "$tmp"
-  checksum=$(sha256sum "$archive_tmp" 2>/dev/null) || { rm -f -- "$archive_tmp"; _backup_release_output; return 1; }
+  checksum=$(sha256sum "$archive_tmp" 2>/dev/null) || { rm -f -- "$archive_tmp" "$checksum_tmp"; _backup_release_output; return 1; }
   checksum=${checksum%% *}
   if ! printf '%s  %s\n' "$checksum" "$(basename "$file")" >"$checksum_tmp" ||
      ! mv -- "$archive_tmp" "$file" || ! mv -- "$checksum_tmp" "$file.sha256"; then

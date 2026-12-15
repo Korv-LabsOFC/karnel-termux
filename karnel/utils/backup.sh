@@ -20,6 +20,12 @@ _backup_latest() {
   printf '%s\n' "$latest"
 }
 
+_backup_temp_file() {
+  local directory="$1" prefix="$2"
+  [[ -d "$directory" && "$prefix" =~ ^[A-Za-z0-9._-]+$ ]] || return 1
+  mktemp "$directory/.${prefix}.XXXXXX"
+}
+
 _backup_reserve_output() {
   local directory="$1" stem="$2" suffix="$3" candidate lock sequence=0
   while :; do
