@@ -75,7 +75,8 @@ else
 fi
 
 if brain_ls >/dev/null 2>&1; then pass "brain ls lista memorias"; else fail "brain ls falhou"; fi
-if brain_search "react" >/dev/null 2>&1; then pass "brain search encontra memorias"; else fail "brain search falhou"; fi
+# Leave the optional open-memory choice blank so the test never waits on stdin.
+if printf '\n' | brain_search "react" >/dev/null 2>&1; then pass "brain search encontra memorias"; else fail "brain search falhou"; fi
 
 echo
 echo "brain: $TESTS_RUN passed, $TESTS_FAILED failed"
