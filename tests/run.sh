@@ -34,6 +34,7 @@ bash tests/uninstall.sh
 bash tests/robin.sh
 bash tests/plugins.sh
 bash tests/tool-installers.sh
+bash tests/shell-install-summary.sh
 bash tests/installer-handlers.sh
 bash tests/installer-globals.sh
 bash tests/bun-installer.sh
