@@ -453,6 +453,45 @@ assert_voice_termux_api_marker_lifecycle() (
 )
 run_test "voice Termux:API marker lifecycle" assert_voice_termux_api_marker_lifecycle
 
+assert_ctx7_openspec_update_failure_propagation() (
+  export PREFIX="$TEST_ROOT/npm-update-prefix"
+  mkdir -p "$PREFIX/bin"
+  local ctx7_payload="$TEST_ROOT/ctx7-npm-update-payload"
+  local openspec_payload="$TEST_ROOT/openspec-npm-update-payload"
+  printf '#!/usr/bin/env node\n' >"$ctx7_payload"
+  printf '#!/usr/bin/env node\n' >"$openspec_payload"
+  ln -s "$ctx7_payload" "$PREFIX/bin/ctx7"
+  ln -s "$openspec_payload" "$PREFIX/bin/openspec"
+
+  import() { :; }
+  # shellcheck source=../karnel/tools/ai/ctx7/install.sh
+  source "$ROOT_DIR/karnel/tools/ai/ctx7/install.sh"
+  # shellcheck source=../karnel/tools/ai/openspec/install.sh
+  source "$ROOT_DIR/karnel/tools/ai/openspec/install.sh"
+
+  local update_status=37 expected_call="" rc
+  karnel_npm() {
+    [[ "$*" == "$expected_call" ]] || return 98
+    return "$update_status"
+  }
+
+  expected_call="update -g ctx7"
+  if _do_update_ctx7; then return 1; else rc=$?; fi
+  [[ $rc -eq $update_status ]]
+  expected_call="update -g @fission-ai/openspec"
+  if _do_update_openspec; then return 1; else rc=$?; fi
+  [[ $rc -eq $update_status ]]
+
+  update_status=0
+  expected_call="update -g ctx7"
+  _do_update_ctx7
+  grep -qxF '#!/data/data/com.termux/files/usr/bin/env node' "$ctx7_payload"
+  expected_call="update -g @fission-ai/openspec"
+  _do_update_openspec
+  grep -qxF '#!/data/data/com.termux/files/usr/bin/env node' "$openspec_payload"
+)
+run_test "ctx7 and OpenSpec updates propagate npm failures" assert_ctx7_openspec_update_failure_propagation
+
 assert_downloaded_games_and_network_installers() (
   export PREFIX="$TEST_ROOT/downloaded-python-prefix"
   export KARNEL_CACHE="$TEST_ROOT/downloaded-python-cache"

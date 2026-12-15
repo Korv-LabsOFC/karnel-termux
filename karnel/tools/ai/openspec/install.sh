@@ -49,11 +49,11 @@ uninstall_openspec() {
 }
 
 update_openspec() {
-  _check_update_needed "openspec" "$(_get_installed_npm_version @fission-ai/openspec)" "$(_get_remote_npm_version @fission-ai/openspec)" _do_update_openspec
+  _check_update_needed "openspec" "$( _get_installed_npm_version @fission-ai/openspec)" "$( _get_remote_npm_version @fission-ai/openspec)" _do_update_openspec
 }
 
 _do_update_openspec() {
-  karnel_npm update -g @fission-ai/openspec 2>/dev/null
+  karnel_npm update -g @fission-ai/openspec 2>/dev/null || return $?
   local _t
   _t=$(readlink -f "$PREFIX/bin/openspec" 2>/dev/null)
   [ -f "$_t" ] && sed -i '1s|^#!/usr/bin/env node|#!/data/data/com.termux/files/usr/bin/env node|' "$_t"
