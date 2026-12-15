@@ -172,7 +172,7 @@ install_shell() {
 
 	mkdir -p "$(dirname "$LOG_FILE")"
 
-	local rc=0
+	local rc=0 plugin_rc=0
 	if ! loading "Installing base packages" install_termux_packages; then
 		log_error "Base package installation failed"
 		rc=1
@@ -185,11 +185,12 @@ install_shell() {
 	fi
 	echo
 
-	_install_shell_plugins_wrapper || rc=$?
-	if (( rc == 0 )); then
+	_install_shell_plugins_wrapper || plugin_rc=$?
+	if (( plugin_rc == 0 )); then
 		log_success "ZSH plugins installed"
 	else
 		log_warn "ZSH plugin(s) failed to install"
+		rc=$plugin_rc
 	fi
 	echo
 
@@ -206,7 +207,7 @@ install_shell() {
 	if [ "$rc" -eq 0 ]; then
 		log_success "ZSH shell environment setup completed"
 	else
-		log_warn "$rc ZSH plugin(s) failed to install"
+		log_warn "ZSH shell environment setup completed with failures; review the messages above."
 	fi
 	separator
 	echo
