@@ -91,7 +91,7 @@ show_main() {
     return
   fi
 
-  local readme_path raw
+  local readme_path raw path_with_boundaries
   raw="$KARNEL_PATH/tools/$module/$tool/README.md"
   if command -v realpath &>/dev/null; then
     readme_path="$(realpath "$raw" 2>/dev/null)"
@@ -106,7 +106,8 @@ show_main() {
     return 1
   fi
 
-  if [[ "$readme_path" != "$KARNEL_PATH/tools/"* ]] || [[ "$readme_path" == *".."* ]]; then
+  path_with_boundaries="/$readme_path/"
+  if [[ "$readme_path" != "$KARNEL_PATH/tools/"* ]] || [[ "$path_with_boundaries" == *"/../"* ]]; then
     log_error "Access denied: path traversal detected"
     return 1
   fi
