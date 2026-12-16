@@ -92,11 +92,29 @@ fi
 question_slug=$(basename "$question_file" .md | sed "s/^${empty_slug_date}_//")
 literal_title=${question_slug//_/-}
 brain_add "literal title body" --title "$literal_title" >/dev/null 2>&1
-literal_file=$(find "$BRAIN_DIR/general" -maxdepth 1 -name "${empty_slug_date}_${literal_title}.md" | head -1)
+literal_slug=$(_brain_memory_slug "$literal_title")
+literal_file="$BRAIN_DIR/general/${empty_slug_date}_${literal_slug}.md"
 if [[ -n "$question_file" && -n "$literal_file" && "$question_file" != "$literal_file" ]] && grep -q "second punctuation body" "$question_file" && grep -q "literal title body" "$literal_file"; then
   pass "punctuation-only fallback coexists with its former literal-title collision"
 else
   fail "punctuation-only fallback collided with the literal title"
+fi
+
+# These distinct 9-byte titles have the same legacy 32-bit cksum.
+checksum_title_a='!,:.::,,:'
+checksum_title_b='??!!...?!'
+legacy_checksum_a=$(printf '%s' "$checksum_title_a" | cksum)
+legacy_checksum_b=$(printf '%s' "$checksum_title_b" | cksum)
+checksum_slug_a=$(_brain_memory_slug "$checksum_title_a")
+checksum_slug_b=$(_brain_memory_slug "$checksum_title_b")
+checksum_file_a="$BRAIN_DIR/general/${empty_slug_date}_${checksum_slug_a}.md"
+checksum_file_b="$BRAIN_DIR/general/${empty_slug_date}_${checksum_slug_b}.md"
+brain_add "first checksum-collision body" --title "$checksum_title_a" >/dev/null 2>&1
+brain_add "second checksum-collision body" --title "$checksum_title_b" >/dev/null 2>&1
+if [[ "$legacy_checksum_a" == "$legacy_checksum_b" && "$checksum_slug_a" != "$checksum_slug_b" && -f "$checksum_file_a" && -f "$checksum_file_b" ]] && grep -q "first checksum-collision body" "$checksum_file_a" && grep -q "second checksum-collision body" "$checksum_file_b"; then
+  pass "distinct punctuation titles with the same legacy cksum get distinct fallback slugs"
+else
+  fail "distinct punctuation titles with the same legacy cksum collided"
 fi
 
 if brain_show '!!!' >/dev/null 2>&1; then pass "brain show finds punctuation-only title"; else fail "brain show cannot find punctuation-only title"; fi

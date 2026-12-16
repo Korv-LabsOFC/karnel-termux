@@ -31,9 +31,9 @@ _brain_memory_slug() {
 	local slug
 	slug=$(_brain_slug "$title")
 	if [[ -z "$slug" ]]; then
-		# Underscores cannot be produced by _brain_slug, so this namespace cannot
-		# collide with a literal title that normalizes to the same text.
-		slug="untitled_$(printf '%s' "$title" | cksum | awk '{print $1}')"
+		# Underscores cannot be produced by _brain_slug; use a full SHA-256 digest
+		# so distinct punctuation-only titles do not share a short checksum slug.
+		slug="untitled_$(printf '%s' "$title" | sha256sum | awk '{print $1}')"
 	fi
 	echo "$slug"
 }
