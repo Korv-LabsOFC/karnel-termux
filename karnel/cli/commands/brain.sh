@@ -31,7 +31,9 @@ _brain_memory_slug() {
 	local slug
 	slug=$(_brain_slug "$title")
 	if [[ -z "$slug" ]]; then
-		slug="untitled-$(printf '%s' "$title" | cksum | awk '{print $1}')"
+		# Underscores cannot be produced by _brain_slug, so this namespace cannot
+		# collide with a literal title that normalizes to the same text.
+		slug="untitled_$(printf '%s' "$title" | cksum | awk '{print $1}')"
 	fi
 	echo "$slug"
 }
@@ -64,27 +66,46 @@ _brain_title() {
 	fi
 }
 
+_brain_find_memory_match() {
+	local slug="$1" f name
+	local -a files=()
+	while IFS= read -r f; do
+		files+=("$f")
+	done < <(find "$BRAIN_DIR" -type f -name "*.md" ! -name "README.md" 2>/dev/null | sort)
+
+	# Prefer an exact basename, then allow the date-prefixed short-slug form.
+	# Compare strings in Bash rather than passing user input as a find glob.
+	for f in "${files[@]}"; do
+		name=$(basename "$f" .md)
+		if [[ "$name" == "$slug" ]]; then
+			printf '%s\n' "$f"
+			return 0
+		fi
+	done
+	for f in "${files[@]}"; do
+		name=$(basename "$f" .md)
+		if [[ "$name" == *_"$slug" ]]; then
+			printf '%s\n' "$f"
+			return 0
+		fi
+	done
+	return 1
+}
+
 _brain_find_memory() {
 	local slug="$1"
 	if [[ -z "$slug" ]]; then
 		return 1
 	fi
-	local f
-	f=$(find "$BRAIN_DIR" -name "${slug}.md" 2>/dev/null | head -1)
+	local f normalized
+	f=$(_brain_find_memory_match "$slug") || true
 	if [[ -z "$f" ]]; then
-		f=$(find "$BRAIN_DIR" -name "*_${slug}.md" 2>/dev/null | head -1)
-	fi
-	if [[ -z "$f" ]]; then
-		local normalized
 		normalized=$(_brain_memory_slug "$slug")
 		if [[ "$normalized" != "$slug" ]]; then
-			f=$(find "$BRAIN_DIR" -name "${normalized}.md" 2>/dev/null | head -1)
-			if [[ -z "$f" ]]; then
-				f=$(find "$BRAIN_DIR" -name "*_${normalized}.md" 2>/dev/null | head -1)
-			fi
+			f=$(_brain_find_memory_match "$normalized") || true
 		fi
 	fi
-	[[ -n "$f" ]] && echo "$f"
+	[[ -n "$f" ]] && printf '%s\n' "$f"
 }
 
 _brain_rg() {
