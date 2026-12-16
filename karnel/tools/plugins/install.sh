@@ -1,8 +1,8 @@
 # shellcheck shell=bash
 
 PLUGINS_DIR="${KARNEL_DATA}/plugins"
-PLUGIN_REGISTRY_COMMIT="f19d3cdd87c67f0a8fa052565ab23c74aea4b27b"
-PLUGIN_REGISTRY_SHA256="ea82bf2f9182b5967c0ba9769882a92d8d1aa9ec430fbbbf0dcb21591907b620"
+PLUGIN_REGISTRY_COMMIT="40b33a21ac10e1c6e9f8b531f889b3c9c360b94b"
+PLUGIN_REGISTRY_SHA256="8dd627ab5b035eedeeb473946246b0a7360a812f1f2eb29fee673d3527243caf"
 PLUGIN_REGISTRY_URL="https://raw.githubusercontent.com/Korv-LabsOFC/karnel-plugins/${PLUGIN_REGISTRY_COMMIT}/registry.json"
 PLUGIN_DISPATCH_FOUND=0
 PLUGIN_SEMVER_RE='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*))*))?(\+([0-9A-Za-z-]+)(\.[0-9A-Za-z-]+)*)?$'
