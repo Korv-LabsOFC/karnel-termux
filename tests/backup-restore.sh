@@ -229,6 +229,27 @@ if (report.backups.some((backup) => typeof backup.file !== "string" ||
   [[ "$usage_status" == 2 ]]
 )
 
+assert_backup_list_json_read_failure_has_no_partial_output() (
+  local root="$TEST_ROOT/list-json-read-failure" output="" status=0
+  setup_commands
+  setup_environment "$root"
+  load_commands
+
+  printf 'unreadable archive\n' >"$BACKUP_DIR/termux-unreadable.tar.gz"
+  chmod 000 "$BACKUP_DIR/termux-unreadable.tar.gz"
+  local BACKUP_LIST_TEST_FAIL_WC=1
+  wc() {
+    if [[ "${BACKUP_LIST_TEST_FAIL_WC:-0}" == "1" && "${1:-}" == "-c" ]]; then
+      return 1
+    fi
+    command wc "$@"
+  }
+
+  output=$(backup_list --json 2>"$root/backup-list-error") || status=$?
+  [[ "$status" == 1 ]]
+  [[ -z "$output" ]]
+)
+
 assert_restore_merges_and_restores_dotfiles() (
   local root="$TEST_ROOT/restore"
   setup_commands
@@ -386,6 +407,7 @@ tests=(
   assert_backup_temp_files_are_unique
   assert_concurrent_backups_get_distinct_names
   assert_backup_list_json
+  assert_backup_list_json_read_failure_has_no_partial_output
   assert_restore_merges_and_restores_dotfiles
   assert_restore_copy_failure_changes_nothing
   assert_restore_move_failure_rolls_back

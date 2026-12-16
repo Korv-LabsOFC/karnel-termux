@@ -244,10 +244,8 @@ backup_list() {
   done
 
   if [[ "$output" == "json" ]]; then
-    local i name size_bytes checksum checksum_value
-    printf '{"backups":['
+    local i name size_bytes checksum checksum_value json_items="" name_json checksum_json item
     for ((i = 0; i < ${#files[@]}; i++)); do
-      ((i == 0)) || printf ','
       f=${files[i]}
       name=$(basename "$f")
       size_bytes=$(wc -c <"$f") || return 1
@@ -258,17 +256,18 @@ backup_list() {
         read -r checksum_value _ <"$f.sha256" || true
         [[ "$checksum_value" =~ ^[[:xdigit:]]{64}$ ]] && checksum="$checksum_value"
       fi
-      printf '{"file":'
-      _backup_list_json_string "$name"
-      printf ',"size_bytes":%s,"checksum":' "${size_bytes:-0}"
       if [[ "$checksum" == "null" ]]; then
-        printf 'null'
+        checksum_json=null
       else
-        _backup_list_json_string "$checksum"
+        checksum_json=$(_backup_list_json_string "$checksum") || return 1
       fi
-      printf '}'
+      name_json=$(_backup_list_json_string "$name") || return 1
+      printf -v item '{"file":%s,"size_bytes":%s,"checksum":%s}' \
+        "$name_json" "${size_bytes:-0}" "$checksum_json"
+      if ((i > 0)); then json_items+=','; fi
+      json_items+="$item"
     done
-    printf '],"total":%s}\n' "${#files[@]}"
+    printf '{"backups":[%s],"total":%s}\n' "$json_items" "${#files[@]}"
     return 0
   fi
 
