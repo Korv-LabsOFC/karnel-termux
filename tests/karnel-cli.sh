@@ -198,6 +198,29 @@ done
 [[ ! -e "$readonly_home/config" && ! -e "$readonly_home/cache" && ! -e "$readonly_home/data" ]] || fail "informational flag created XDG state"
 ((pass += 1))
 
+# Read-only env commands must not initialize state or start the update check.
+env_readonly_home="$TEST_ROOT/env-read-only-home"
+mkdir -p "$env_readonly_home"
+rm -f "$network_sentinel"
+for env_args in 'env' 'env ls' 'env list' 'env --help' 'env -h'; do
+  read -r -a args <<< "$env_args"
+  HOME="$env_readonly_home" \
+    XDG_CONFIG_HOME="$env_readonly_home/config" \
+    XDG_CACHE_HOME="$env_readonly_home/cache" \
+    XDG_DATA_HOME="$env_readonly_home/data" \
+    XDG_STATE_HOME="$env_readonly_home/state" \
+    XDG_RUNTIME_DIR="$env_readonly_home/runtime" \
+    NETWORK_SENTINEL="$network_sentinel" \
+    KARNEL_UPDATE_CHECK_WAIT=1 \
+    PATH="$fake_bin:$PATH" \
+    bash "$ROOT_DIR/karnel/bin/karnel" "${args[@]}" >/dev/null
+done
+[[ ! -e "$network_sentinel" ]] || fail "read-only env command invoked an update client"
+for state_dir in config cache data state runtime; do
+  [[ ! -e "$env_readonly_home/$state_dir" ]] || fail "read-only env command created $state_dir state"
+done
+((pass += 1))
+
 # Failed/invalid checks do not publish a timestamp; valid checks publish atomically.
 update_home="$TEST_ROOT/update-home"
 mkdir -p "$update_home"
