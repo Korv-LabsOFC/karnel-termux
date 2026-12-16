@@ -14,7 +14,7 @@ backup_main() {
 
   case "$cmd" in
     --help|-h)      backup_help ;;
-    list|ls)        backup_list ;;
+    list|ls)        backup_list "$@" ;;
     info|show)      backup_info "$@" ;;
     snapshot)       backup_snapshot "$@" ;;
     --cron)         backup_cron ;;
@@ -35,6 +35,7 @@ backup_help() {
   printf "    ${D_CYAN}%-20s${NC} %s\n" "backup --cloud" "Backup + upload to cloud"
   printf "    ${D_CYAN}%-20s${NC} %s\n" "backup snapshot <n>" "Named snapshot"
   printf "    ${D_CYAN}%-20s${NC} %s\n" "backup list" "List all backups"
+  printf "    ${D_CYAN}%-20s${NC} %s\n" "backup list --json" "Machine-readable list"
   printf "    ${D_CYAN}%-20s${NC} %s\n" "backup info <file>" "Show backup contents"
   printf "    ${D_CYAN}%-20s${NC} %s\n" "backup --cron" "Run automated daily backup"
   printf "    ${D_CYAN}%-20s${NC} %s\n" "restore" "Restore latest backup"
@@ -225,14 +226,55 @@ _backup_collect_payload() {
 }
 
 backup_list() {
-  echo
-  box "Backups"
-  echo
+  local output="text"
+  if (($# > 0)); then
+    if (($# == 1)) && [[ "$1" == "--json" ]]; then
+      output="json"
+    else
+      log_error "Usage: karnel backup list [--json]"
+      return 2
+    fi
+  fi
+
   local -a files=()
+  local f
   for f in "$BACKUP_DIR"/termux-*.tar.gz "$BACKUP_DIR"/snapshot-*.tar.gz; do
     [[ -f "$f" ]] || continue
     files+=("$f")
   done
+
+  if [[ "$output" == "json" ]]; then
+    local i name size_bytes checksum checksum_value
+    printf '{"backups":['
+    for ((i = 0; i < ${#files[@]}; i++)); do
+      ((i == 0)) || printf ','
+      f=${files[i]}
+      name=$(basename "$f")
+      size_bytes=$(wc -c <"$f") || return 1
+      size_bytes=${size_bytes//[[:space:]]/}
+      checksum=null
+      if [[ -f "$f.sha256" ]]; then
+        checksum_value=""
+        read -r checksum_value _ <"$f.sha256" || true
+        [[ "$checksum_value" =~ ^[[:xdigit:]]{64}$ ]] && checksum="$checksum_value"
+      fi
+      printf '{"file":'
+      _backup_list_json_string "$name"
+      printf ',"size_bytes":%s,"checksum":' "${size_bytes:-0}"
+      if [[ "$checksum" == "null" ]]; then
+        printf 'null'
+      else
+        _backup_list_json_string "$checksum"
+      fi
+      printf '}'
+    done
+    printf '],"total":%s}\n' "${#files[@]}"
+    return 0
+  fi
+
+  echo
+  box "Backups"
+  echo
   if [[ ${#files[@]} -eq 0 ]]; then
     echo "  No backups found."
     echo "  Create one: karnel backup"
@@ -250,6 +292,32 @@ backup_list() {
   done
   echo
   log_info "Total: ${#files[@]} backup(s)"
+}
+
+_backup_list_json_string() {
+  local value="$1" char code i
+  printf '"'
+  for ((i = 0; i < ${#value}; i++)); do
+    char="${value:i:1}"
+    case "$char" in
+      '"') printf '\\"' ;;
+      \\) printf '%s' $'\\\\' ;;
+      $'\b') printf '\\b' ;;
+      $'\f') printf '\\f' ;;
+      $'\n') printf '\\n' ;;
+      $'\r') printf '\\r' ;;
+      $'\t') printf '\\t' ;;
+      *)
+        printf -v code '%d' "'$char"
+        if ((code < 32)); then
+          printf '\\u%04x' "$code"
+        else
+          printf '%s' "$char"
+        fi
+        ;;
+    esac
+  done
+  printf '"'
 }
 
 backup_info() {

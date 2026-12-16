@@ -170,6 +170,65 @@ assert_concurrent_backups_get_distinct_names() (
   [[ $verified -eq 2 ]]
 )
 
+assert_backup_list_json() (
+  local root="$TEST_ROOT/list-json" empty_json output weird_name checksum termux_size
+  local D_CYAN="" D_GREEN="" NC=""
+  setup_commands
+  setup_environment "$root"
+  load_commands
+
+  empty_json=$(backup_list --json)
+  printf '%s\n' "$empty_json" | node -e '
+const report = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+if (!Array.isArray(report.backups) || report.backups.length !== 0 || report.total !== 0) {
+  throw new Error("empty backup list JSON has an invalid schema");
+}
+'
+
+  printf 'archive payload' >"$BACKUP_DIR/termux-fixture.tar.gz"
+  printf 'snapshot payload' >"$BACKUP_DIR/snapshot-no-checksum.tar.gz"
+  weird_name=$'snapshot-quoted"\\\nname.tar.gz'
+  printf 'unusual filename payload' >"$BACKUP_DIR/$weird_name"
+  sha256sum "$BACKUP_DIR/termux-fixture.tar.gz" >"$BACKUP_DIR/termux-fixture.tar.gz.sha256"
+  checksum=$(awk 'NR == 1 {print $1}' "$BACKUP_DIR/termux-fixture.tar.gz.sha256")
+  termux_size=$(wc -c <"$BACKUP_DIR/termux-fixture.tar.gz")
+  output=$(backup_list --json)
+  printf '%s\n' "$output" | EXPECTED_CHECKSUM="$checksum" TERMUX_SIZE="$termux_size" \
+    WEIRD_NAME="$weird_name" node -e '
+const report = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+if (!Array.isArray(report.backups) || report.total !== 3 || report.backups.length !== 3) {
+  throw new Error("backup list JSON has an invalid total");
+}
+const backups = new Map(report.backups.map((backup) => [backup.file, backup]));
+const archive = backups.get("termux-fixture.tar.gz");
+if (!archive || archive.size_bytes !== Number(process.env.TERMUX_SIZE) ||
+    archive.checksum !== process.env.EXPECTED_CHECKSUM) {
+  throw new Error("backup list omitted the archive size or full checksum");
+}
+const snapshot = backups.get("snapshot-no-checksum.tar.gz");
+if (!snapshot || snapshot.checksum !== null) {
+  throw new Error("backup without a checksum must expose null");
+}
+const unusual = backups.get(process.env.WEIRD_NAME);
+if (!unusual || !Number.isInteger(unusual.size_bytes)) {
+  throw new Error("backup filename was not escaped and decoded correctly");
+}
+if (report.backups.some((backup) => typeof backup.file !== "string" ||
+    !Number.isInteger(backup.size_bytes) || backup.size_bytes < 0 ||
+    !(backup.checksum === null || typeof backup.checksum === "string"))) {
+  throw new Error("backup list item fields have invalid types");
+}
+'
+
+  [[ "$(backup_main list --json)" == "$output" ]]
+  local text_output
+  text_output=$(backup_list)
+  [[ "$text_output" == *"FILE"* && "$text_output" == *"termux-fixture.tar.gz"* ]]
+  local usage_status=0
+  backup_list --unknown >/dev/null 2>&1 || usage_status=$?
+  [[ "$usage_status" == 2 ]]
+)
+
 assert_restore_merges_and_restores_dotfiles() (
   local root="$TEST_ROOT/restore"
   setup_commands
@@ -326,6 +385,7 @@ tests=(
   assert_backup_rejects_symlink_source_ancestors
   assert_backup_temp_files_are_unique
   assert_concurrent_backups_get_distinct_names
+  assert_backup_list_json
   assert_restore_merges_and_restores_dotfiles
   assert_restore_copy_failure_changes_nothing
   assert_restore_move_failure_rolls_back
