@@ -696,6 +696,8 @@ test_registry_root_is_pinned_and_verified() {
   local original_checksum="$PLUGIN_REGISTRY_SHA256"
   local checksum
 
+  [[ "$PLUGIN_REGISTRY_COMMIT" == "40b33a21ac10e1c6e9f8b531f889b3c9c360b94b" ]] || return 1
+  [[ "$PLUGIN_REGISTRY_SHA256" == "8dd627ab5b035eedeeb473946246b0a7360a812f1f2eb29fee673d3527243caf" ]] || return 1
   [[ "$PLUGIN_REGISTRY_URL" == *"/$PLUGIN_REGISTRY_COMMIT/registry.json" ]] || return 1
   [[ "$PLUGIN_REGISTRY_COMMIT" =~ ^[0-9a-f]{40}$ ]] || return 1
   [[ "$PLUGIN_REGISTRY_SHA256" =~ ^[0-9a-f]{64}$ ]] || return 1
