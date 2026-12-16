@@ -27,6 +27,7 @@ bash tests/ai-installer-hardening.sh
 bash tests/pinned-git-repositories.sh
 bash tests/version.sh
 bash tests/stats-json.sh
+bash tests/status-json.sh
 bash tests/cli-lifecycle.sh
 bash tests/installer.sh
 bash tests/repository-owner.sh

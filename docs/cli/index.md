@@ -269,9 +269,18 @@ and cache sizes; it excludes `Config`.
 
 ```bash
 karnel status
+karnel status --json
 ```
 
-No arguments. Displays:
+Without arguments, prints a human-readable overview. `--json` emits one JSON
+object for scripts with disk space, memory, uptime, detected service state,
+internet connectivity, and the age of the last update check. Memory and uptime
+measurements are `null` when the operating-system data is unavailable; internet
+is `unknown` when `ping` is not installed. Service entries report whether
+PostgreSQL, code-server, or Robin are installed and running, and whether
+omni-route is running. `running_services` lists the active services.
+
+The report also displays:
 - Disk free space
 - RAM usage (total, free, low-memory warning)
 - System uptime
