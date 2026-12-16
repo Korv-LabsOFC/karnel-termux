@@ -26,6 +26,16 @@ _brain_slug() {
 	echo "$slug"
 }
 
+_brain_memory_slug() {
+	local title="$1"
+	local slug
+	slug=$(_brain_slug "$title")
+	if [[ -z "$slug" ]]; then
+		slug="untitled-$(printf '%s' "$title" | cksum | awk '{print $1}')"
+	fi
+	echo "$slug"
+}
+
 _brain_frontmatter() {
 	local title="$1" tags="$2" category="$3" related="$4"
 	cat <<-EOF
@@ -63,6 +73,16 @@ _brain_find_memory() {
 	f=$(find "$BRAIN_DIR" -name "${slug}.md" 2>/dev/null | head -1)
 	if [[ -z "$f" ]]; then
 		f=$(find "$BRAIN_DIR" -name "*_${slug}.md" 2>/dev/null | head -1)
+	fi
+	if [[ -z "$f" ]]; then
+		local normalized
+		normalized=$(_brain_memory_slug "$slug")
+		if [[ "$normalized" != "$slug" ]]; then
+			f=$(find "$BRAIN_DIR" -name "${normalized}.md" 2>/dev/null | head -1)
+			if [[ -z "$f" ]]; then
+				f=$(find "$BRAIN_DIR" -name "*_${normalized}.md" 2>/dev/null | head -1)
+			fi
+		fi
 	fi
 	[[ -n "$f" ]] && echo "$f"
 }
@@ -389,7 +409,7 @@ brain_save() {
 	fi
 
 	local slug
-	slug=$(_brain_slug "$title")
+	slug=$(_brain_memory_slug "$title")
 	local date_prefix
 	date_prefix=$(date +%Y-%m-%d)
 
@@ -576,7 +596,7 @@ brain_add() {
 	fi
 
 	local slug date_prefix
-	slug=$(_brain_slug "$title")
+	slug=$(_brain_memory_slug "$title")
 	date_prefix=$(date +%Y-%m-%d)
 
 	mkdir -p "$BRAIN_DIR/$category"

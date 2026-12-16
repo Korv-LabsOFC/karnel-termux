@@ -74,6 +74,32 @@ else
   fail "brain add nao preservou memoria original"
 fi
 
+# ── titles with empty slugs remain findable and distinct ────────────────
+empty_slug_date=$(date +%Y-%m-%d)
+brain_add "repro body" --title '!!!' >/dev/null 2>&1
+bang_file=$(find "$BRAIN_DIR/general" -maxdepth 1 -name "${empty_slug_date}_untitled-*.md" | head -1)
+if [[ -n "$bang_file" ]] && grep -q "repro body" "$bang_file"; then pass "brain add assigns a fallback slug to punctuation-only titles"; else fail "brain add did not save punctuation-only title"; fi
+
+if brain_show '!!!' >/dev/null 2>&1; then pass "brain show finds punctuation-only title"; else fail "brain show cannot find punctuation-only title"; fi
+
+brain_add "second punctuation body" --title '???' >/dev/null 2>&1
+question_file=$(find "$BRAIN_DIR/general" -maxdepth 1 -name "${empty_slug_date}_untitled-*.md" | grep -vFx "$bang_file" | head -1)
+if [[ -n "$bang_file" && -n "$question_file" && "$bang_file" != "$question_file" ]] && grep -q "second punctuation body" "$question_file"; then
+  pass "different empty-slug titles do not collide on the same day"
+else
+  fail "different empty-slug titles collided on the same day"
+fi
+
+if brain_show '???' >/dev/null 2>&1; then pass "brain show finds the second punctuation-only title"; else fail "brain show cannot find the second punctuation-only title"; fi
+
+if brain_add "replacement body" --title '!!!' >/dev/null 2>&1; then
+  fail "brain add accepted duplicate punctuation-only title"
+elif [[ -n "$bang_file" ]] && grep -q "repro body" "$bang_file"; then
+  pass "brain add preserves punctuation-only memory on duplicate title"
+else
+  fail "brain add changed punctuation-only memory on duplicate title"
+fi
+
 if brain_ls >/dev/null 2>&1; then pass "brain ls lista memorias"; else fail "brain ls falhou"; fi
 # Leave the optional open-memory choice blank so the test never waits on stdin.
 if printf '\n' | brain_search "react" >/dev/null 2>&1; then pass "brain search encontra memorias"; else fail "brain search falhou"; fi
