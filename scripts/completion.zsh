@@ -94,6 +94,30 @@ _karnel_tool_flags() {
   compadd -- $flags
 }
 
+_karnel_agent() {
+  local subcommand="${words[3]}"
+  local previous="${words[CURRENT-1]}"
+  local agent_commands="ask chat run exec config settings status info help --help -h"
+  local agent_options="-p --prompt -m --model -u --endpoint -t --temperature --max-tokens -w --workspace -n --max-iterations -y --yes --plan --build --help -h"
+  local agent_config_options="model endpoint temperature max_tokens max_iterations confirm_commands context_window server_command workspace --help -h"
+
+  if (( CURRENT == 3 )); then
+    _karnel_add "$agent_commands"
+    return
+  fi
+  case "$subcommand" in
+    ask|chat|run|exec)
+      case "$previous" in
+        -p|--prompt|-m|--model|-u|--endpoint|-t|--temperature|--max-tokens|-w|--workspace|-n|--max-iterations) return ;;
+      esac
+      _karnel_add "$agent_options"
+      ;;
+    config|settings)
+      (( CURRENT == 4 )) && _karnel_add "$agent_config_options"
+      ;;
+  esac
+}
+
 _karnel() {
   local command="${words[2]}"
 
@@ -154,6 +178,7 @@ _karnel() {
       fi
       ;;
     backup) _karnel_add "snapshot list ls info show restore --cron --cloud --help -h" ;;
+    agent) _karnel_agent ;;
     brain)
       if (( CURRENT == 3 )); then
         _karnel_add "init save search ask config ai-config ls list edit delete rm reset destroy relate show view dashboard dash stats graph map skill skills sync --help -h"
