@@ -42,6 +42,44 @@ zsh_commands=$(sed -n '/^_karnel_commands()/,/^}/s/^    '\''\([^:]*\):.*$/\1/p' 
 assert_same_words "Bash top-level commands" "$expected_commands" "$bash_commands"
 assert_same_words "Zsh top-level commands" "$expected_commands" "$zsh_commands"
 
+expected_agent_commands="ask chat run exec config settings status info help --help -h"
+expected_agent_options="-p --prompt -m --model -u --endpoint -t --temperature --max-tokens -w --workspace -n --max-iterations -y --yes --plan --build --help -h"
+expected_agent_config_options="model endpoint temperature max_tokens max_iterations confirm_commands context_window server_command workspace --help -h"
+bash_agent_commands=$(sed -n 's/^  local agent_commands="\([^"]*\)"/\1/p' "$BASH_COMPLETION")
+bash_agent_options=$(sed -n 's/^  local agent_options="\([^"]*\)"/\1/p' "$BASH_COMPLETION")
+bash_agent_config_options=$(sed -n 's/^  local agent_config_options="\([^"]*\)"/\1/p' "$BASH_COMPLETION")
+zsh_agent_commands=$(sed -n '/^_karnel_agent()/,/^}/s/^  local agent_commands="\([^"]*\)"/\1/p' "$ZSH_COMPLETION")
+zsh_agent_options=$(sed -n '/^_karnel_agent()/,/^}/s/^  local agent_options="\([^"]*\)"/\1/p' "$ZSH_COMPLETION")
+zsh_agent_config_options=$(sed -n '/^_karnel_agent()/,/^}/s/^  local agent_config_options="\([^"]*\)"/\1/p' "$ZSH_COMPLETION")
+assert_same_words "Bash agent subcommands and aliases" "$expected_agent_commands" "$bash_agent_commands"
+assert_same_words "Zsh agent subcommands and aliases" "$expected_agent_commands" "$zsh_agent_commands"
+assert_same_words "Bash agent ask/run options" "$expected_agent_options" "$bash_agent_options"
+assert_same_words "Zsh agent ask/run options" "$expected_agent_options" "$zsh_agent_options"
+assert_same_words "Bash agent config options" "$expected_agent_config_options" "$bash_agent_config_options"
+assert_same_words "Zsh agent config options" "$expected_agent_config_options" "$zsh_agent_config_options"
+
+_init_completion() {
+  words=("${COMP_WORDS[@]}")
+  cword=$COMP_CWORD
+  cur="${words[cword]}"
+  prev="${words[cword-1]:-}"
+}
+source "$BASH_COMPLETION"
+bash_completion_output() {
+  local -a COMP_WORDS=("$@")
+  local COMP_CWORD=$((${#COMP_WORDS[@]} - 1))
+  COMPREPLY=()
+  _karnel_completions
+  printf '%s\n' "${COMPREPLY[@]}"
+}
+assert_same_words "Bash agent subcommand suggestions" "$expected_agent_commands" "$(bash_completion_output karnel agent '')"
+assert_same_words "Bash agent ask suggestions" "$expected_agent_options" "$(bash_completion_output karnel agent ask '')"
+assert_same_words "Bash agent chat alias suggestions" "$expected_agent_options" "$(bash_completion_output karnel agent chat '')"
+assert_same_words "Bash agent run suggestions" "$expected_agent_options" "$(bash_completion_output karnel agent run '')"
+assert_same_words "Bash agent exec alias suggestions" "$expected_agent_options" "$(bash_completion_output karnel agent exec '')"
+assert_same_words "Bash agent config suggestions" "$expected_agent_config_options" "$(bash_completion_output karnel agent config '')"
+assert_same_words "Bash agent settings alias suggestions" "$expected_agent_config_options" "$(bash_completion_output karnel agent settings '')"
+
 expected_plugin_commands=$(sed -n '/^  case "\$subcmd" in$/,/^  \*)$/p' "$ROOT_DIR/karnel/cli/commands/plugin.sh" | sed -nE 's/^[[:space:]]*([[:alnum:]_|-]+)\)$/\1/p' | tr '|' ' ')
 bash_plugin_commands=$(sed -n '/^    plugin)/,/^    backup)/p' "$BASH_COMPLETION" | sed -n 's/.*compgen -W "\([^"]*\)".*/\1/p' | sed -n '1p')
 zsh_plugin_commands=$(sed -n '/^    plugin)/,/^    backup)/p' "$ZSH_COMPLETION" | sed -n 's/.*_karnel_add "\([^"]*\)".*/\1/p' | sed -n '1p')

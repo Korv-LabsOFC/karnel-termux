@@ -42,6 +42,9 @@ _karnel_completions() {
   local show_targets="$modules backup restore"
   local open_targets="karnel help lang db ai editor dev npm shell ui auto deploy supabase games cleanup network utils voice plugin security osint robin"
   local ai_tools="10router qwen-code gemini-cli claude-code mistral-vibe openclaude openclaw ollama codex opencode mimocode engram codegraph pi antigravity-cli minimax-cli gentle-ai gga hermes-agent kimi-code command-code codebuff freebuff kilocode-cli kiro crush cline odysseus kimchi-code omni-route ctx7 openspec supercode-cli puter keelcode copilot-termux qoder ampcode cursor-cli oh-my-pi goose droid cactus cactus-needle hugging-face walkie"
+  local agent_commands="ask chat run exec config settings status info help --help -h"
+  local agent_options="-p --prompt -m --model -u --endpoint -t --temperature --max-tokens -w --workspace -n --max-iterations -y --yes --plan --build --help -h"
+  local agent_config_options="model endpoint temperature max_tokens max_iterations confirm_commands context_window server_command workspace --help -h"
 
   if [[ $cword -eq 1 ]]; then
     COMPREPLY=($(compgen -W "$commands --auto --help --version" -- "$cur"))
@@ -72,6 +75,23 @@ _karnel_completions() {
       ;;
     list)
       [[ $cword -eq 2 ]] && COMPREPLY=($(compgen -W "$modules" -- "$cur"))
+      ;;
+    agent)
+      if [[ $cword -eq 2 ]]; then
+        COMPREPLY=($(compgen -W "$agent_commands" -- "$cur"))
+      else
+        case "${words[2]}" in
+          ask|chat|run|exec)
+            case "$prev" in
+              -p|--prompt|-m|--model|-u|--endpoint|-t|--temperature|--max-tokens|-w|--workspace|-n|--max-iterations) return ;;
+            esac
+            COMPREPLY=($(compgen -W "$agent_options" -- "$cur"))
+            ;;
+          config|settings)
+            [[ $cword -eq 3 ]] && COMPREPLY=($(compgen -W "$agent_config_options" -- "$cur"))
+            ;;
+        esac
+      fi
       ;;
     doctor)
       if [[ $cword -eq 2 ]]; then
