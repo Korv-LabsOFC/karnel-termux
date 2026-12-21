@@ -481,6 +481,12 @@ compat_fix_shebang() {
   args="${line#"$interp"}"
   args="${args# }"
   if [[ "$interp" == */env ]]; then
+    # `env -S` splits the rest of the shebang into the command and its args;
+    # discard that env-only option before resolving the actual interpreter.
+    if [[ "$args" == -S\ * ]]; then
+      args="${args#-S}"
+      while [[ "$args" == ' '* ]]; do args="${args# }"; done
+    fi
     prog="${args%% *}"
     args="${args#"$prog"}"
     args="${args# }"
