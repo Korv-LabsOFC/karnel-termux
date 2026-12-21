@@ -169,6 +169,36 @@ else
   fail "doctor project detection missed a supported ecosystem"
 fi
 
+# 15. Invalid voice agents are rejected before Termux API startup or speech capture
+echo "15) Invalid voice agent is rejected before capture"
+KARNEL_PATH="$PWD/karnel" source karnel/cli/commands/voice.sh
+voice_fixture=$(mktemp -d)
+mkdir -p "$voice_fixture/bin"
+cat > "$voice_fixture/bin/termux-api-start" <<'EOF'
+#!/usr/bin/env bash
+: > "$VOICE_API_START_MARKER"
+EOF
+cat > "$voice_fixture/bin/termux-speech-to-text" <<'EOF'
+#!/usr/bin/env bash
+: > "$VOICE_CAPTURE_MARKER"
+printf '%s\n' "should not be captured"
+EOF
+chmod +x "$voice_fixture/bin/termux-api-start" "$voice_fixture/bin/termux-speech-to-text"
+invalid_agent_status=0
+PATH="$voice_fixture/bin:$PATH" \
+  VOICE_API_START_MARKER="$voice_fixture/api-started" \
+  VOICE_CAPTURE_MARKER="$voice_fixture/capture-started" \
+  voice_main definitely-not-an-agent --raw --no-clip >"$voice_fixture/output" 2>&1 || invalid_agent_status=$?
+if [[ "$invalid_agent_status" -ne 0 ]] && \
+  [[ ! -e "$voice_fixture/api-started" ]] && \
+  [[ ! -e "$voice_fixture/capture-started" ]] && \
+  grep -q "Unknown agent: definitely-not-an-agent" "$voice_fixture/output"; then
+  pass
+else
+  fail "invalid voice agent was not rejected before Termux API startup and speech capture"
+fi
+rm -rf "$voice_fixture"
+
 echo
 echo "=== Results: $PASS passed, $FAIL failed ==="
 [[ $FAIL -eq 0 ]] || exit 1

@@ -94,6 +94,15 @@ voice_main() {
   # Normalize ! alias
   [[ "$agent" == "!" ]] && agent="text"
 
+  # Reject unknown agents before invoking the Termux API or starting capture.
+  case "$agent" in
+    kilo|opencode|claude-code|codex|gemini-cli|hermes-agent|kimi-code|mimocode|mistral-vibe|openclaude|pi|qwen-code|crush|kiro|text) ;;
+    *)
+      log_error "Unknown agent: $agent"
+      return 1
+      ;;
+  esac
+
   # -- dependency checks --
   if ! command -v termux-speech-to-text &>/dev/null; then
     if command -v termux-dialog &>/dev/null; then
