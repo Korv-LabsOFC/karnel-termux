@@ -217,6 +217,25 @@ assert_fix_shebang_keeps_interpreter_arguments() (
   [[ "$(head -n 1 "$target")" == "#!$bash_bin -e" ]]
 )
 
+assert_fix_shebang_rewrites_env_split_string() (
+  setup_compat_env
+  local bash_bin target rc=0
+  bash_bin="$(command -v bash)"
+  target="$TEST_ROOT/tool-entry-split-string"
+  printf '%s\n' '#!/nonexistent/env -S bash -e' 'false' 'printf "after-failure\\n"' >"$target"
+  chmod +x "$target"
+
+  compat_fix_shebang "$target" || rc=$?
+  [[ "$rc" -eq 0 ]]
+  [[ "$(head -n 1 "$target")" == "#!$bash_bin -e" ]]
+
+  # The split-string option must disappear, while Bash's -e remains active.
+  rc=0
+  local out
+  out="$("$target" 2>&1)" || rc=$?
+  [[ "$rc" -ne 0 && "$out" != *"after-failure"* ]]
+)
+
 assert_fix_shebang_gives_up_on_unknown_interpreters() (
   setup_compat_env
   local target rc=0
@@ -809,6 +828,7 @@ run_test "adapt only rewrites glibc binaries on PATH" assert_adapt_only_touches_
 run_test "describe names a wrapped binary" assert_describe_names_a_wrapper
 run_test "fix_shebang rewrites an unrunnable env interpreter" assert_fix_shebang_rewrites_env_interpreter
 run_test "fix_shebang keeps interpreter arguments" assert_fix_shebang_keeps_interpreter_arguments
+run_test "fix_shebang handles env -S and keeps interpreter arguments" assert_fix_shebang_rewrites_env_split_string
 run_test "fix_shebang leaves unknown interpreters alone" assert_fix_shebang_gives_up_on_unknown_interpreters
 run_test "fix_shebangs counts changed files, not inspected ones" assert_fix_shebangs_counts_only_changes
 run_test "glibc detection agrees with readelf" assert_detection_matches_readelf
