@@ -1004,8 +1004,8 @@ if [[ "$0" == "_" ]]; then
     case "$BASH_COMMAND" in
       'git_pid=$!'*)
       if [[ ! -e "$TEST_SIGINT_PENDING_PID_WINDOW_FILE" ]]; then
-        : >"$TEST_SIGINT_PENDING_PID_WINDOW_FILE"
         trap 'record_or_cleanup_git_group INT 130; : >"$TEST_SIGINT_SIGNAL_SEEN_FILE"' INT
+        : >"$TEST_SIGINT_PENDING_PID_WINDOW_FILE"
         while [[ ! -e "$TEST_SIGINT_PENDING_PID_RELEASE_FILE" ]]; do
           sleep 0.02
         done
