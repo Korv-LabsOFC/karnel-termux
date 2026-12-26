@@ -884,7 +884,9 @@ _plugin_cleanup_temp_file() {
 }
 
 PLUGIN_GIT_COMMAND_TIMEOUT_SECONDS=120
-PLUGIN_GIT_KILL_AFTER_SECONDS=5
+# GNU timeout's -k fallback applies to the supervisor command group only; it
+# is not a Git grace period. The handler forwards a signal, then KILLs Git immediately.
+PLUGIN_GIT_SUPERVISOR_KILL_AFTER_SECONDS=5
 
 _plugin_git_with_timeout() {
   local operation="$1"
@@ -905,6 +907,7 @@ _plugin_git_with_timeout() {
       local signal="$1" exit_status="$2"
       trap "" HUP INT QUIT TERM
       kill -"$signal" -- "-$git_pid" 2>/dev/null || :
+      # No grace interval for Git-group members that remain after signal forwarding.
       kill -KILL -- "-$git_pid" 2>/dev/null || :
       wait "$git_pid" 2>/dev/null || :
       exit "$exit_status"
@@ -915,7 +918,7 @@ _plugin_git_with_timeout() {
     trap "cleanup_git_group QUIT 131" QUIT
     wait "$git_pid" 2>/dev/null
   '
-  if timeout -k "$PLUGIN_GIT_KILL_AFTER_SECONDS" "$PLUGIN_GIT_COMMAND_TIMEOUT_SECONDS" bash -c "$runner" _ git "$@"; then
+  if timeout -k "$PLUGIN_GIT_SUPERVISOR_KILL_AFTER_SECONDS" "$PLUGIN_GIT_COMMAND_TIMEOUT_SECONDS" bash -c "$runner" _ git "$@"; then
     return 0
   else
     status=$?

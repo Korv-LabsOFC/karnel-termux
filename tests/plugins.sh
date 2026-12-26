@@ -844,7 +844,7 @@ EOF
   fi
 
   export TEST_GIT_MODE=clone_ignore_term
-  export PLUGIN_GIT_KILL_AFTER_SECONDS=0.2s
+  export PLUGIN_GIT_SUPERVISOR_KILL_AFTER_SECONDS=0.2s
   rm -f -- "$TEST_GIT_PID_FILE"
   if output="$(_plugin_git_with_timeout clone clone https://github.com/trusted/clone-timeout.git "$TEST_ROOT/ignored-term-clone" 2>&1)"; then
     return 1
@@ -867,7 +867,7 @@ EOF
   [[ "$output" == *"Install it with: pkg install coreutils"* ]] || return 1
 
   export TEST_GIT_MODE=clone_timeout
-  export PLUGIN_GIT_KILL_AFTER_SECONDS=5
+  export PLUGIN_GIT_SUPERVISOR_KILL_AFTER_SECONDS=5
   rm -f -- "$TEST_GIT_PID_FILE" "$TEST_CHECKOUT_FILE"
   if output="$(update_plugin clone-timeout-plugin 2>&1)"; then
     return 1
@@ -973,7 +973,7 @@ test_git_sigint_stops_group_before_staging_cleanup() {
   export TEST_SIGINT_ACTIVITY_FILE TEST_SIGINT_STAGING_PATH TEST_SIGINT_STATUS_FILE
   export TEST_SIGINT_REAL_TIMEOUT
   export PLUGIN_GIT_COMMAND_TIMEOUT_SECONDS=30
-  export PLUGIN_GIT_KILL_AFTER_SECONDS=1
+  export PLUGIN_GIT_SUPERVISOR_KILL_AFTER_SECONDS=1
   export PATH="$fake_bin:$PATH"
 
   # shellcheck disable=SC2317 # Invoked by the EXIT trap in this isolated test.
