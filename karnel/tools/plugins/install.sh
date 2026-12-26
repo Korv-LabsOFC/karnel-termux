@@ -884,8 +884,8 @@ _plugin_cleanup_temp_file() {
 }
 
 PLUGIN_GIT_COMMAND_TIMEOUT_SECONDS=120
-# GNU timeout's -k fallback applies to the supervisor command group only; it
-# is not a Git grace period. The handler forwards a signal, then KILLs Git immediately.
+# GNU timeout's -k fallback is for its runner command, not a Git grace period.
+# The handler forwards a signal, then KILLs Git's separate process group immediately.
 PLUGIN_GIT_SUPERVISOR_KILL_AFTER_SECONDS=5
 
 _plugin_git_with_timeout() {
@@ -895,9 +895,9 @@ _plugin_git_with_timeout() {
 
   _plugin_require_command git || return 1
   _plugin_require_command timeout || return 1
-  # Run Git in its own process group. GNU timeout can return after the direct
-  # Git process handles TERM even when one of Git's descendants ignores it.
-  # Stop the whole Git group before returning; wait below reaps only Git's direct child.
+  # Run Git in its own process group so the runner can stop descendants even
+  # when Git handles TERM and exits while a child ignores it. The wait below
+  # reaps only Git's direct child.
   # shellcheck disable=SC2016 # The inner Bash, not this shell, expands the runner variables.
   runner='
     set -m
@@ -918,7 +918,9 @@ _plugin_git_with_timeout() {
     trap "cleanup_git_group QUIT 131" QUIT
     wait "$git_pid" 2>/dev/null
   '
-  if timeout -k "$PLUGIN_GIT_SUPERVISOR_KILL_AFTER_SECONDS" "$PLUGIN_GIT_COMMAND_TIMEOUT_SECONDS" bash -c "$runner" _ git "$@"; then
+  # Keep timeout and its runner in the caller's foreground group so terminal
+  # Ctrl-C reaches the runner, which stops Git's separate process group.
+  if timeout --foreground -k "$PLUGIN_GIT_SUPERVISOR_KILL_AFTER_SECONDS" "$PLUGIN_GIT_COMMAND_TIMEOUT_SECONDS" bash -c "$runner" _ git "$@"; then
     return 0
   else
     status=$?

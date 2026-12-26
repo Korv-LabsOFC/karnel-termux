@@ -950,47 +950,42 @@ EOF
 
 test_git_sigint_stops_group_before_staging_cleanup() {
   local fake_bin="$TEST_ROOT/sigint-bin"
-  local real_timeout attempt timeout_pid timeout_pgid git_pid git_pgid child_pid
-  local test_pid test_pgid timeout_stat git_stat proc_rest child_activity_before helper_status
+  local real_timeout git_pid
 
   reset_state
   real_timeout="$(command -v timeout)" || return 1
+  if ! command -v python3 >/dev/null 2>&1; then
+    log_error "The SIGINT PTY regression requires python3."
+    return 1
+  fi
   mkdir -p "$fake_bin" || return 1
+
   TEST_SIGINT_TIMEOUT_PID_FILE="$TEST_ROOT/sigint-timeout.pid"
+  TEST_SIGINT_DRIVER_PID_FILE="$TEST_ROOT/sigint-driver.pid"
   TEST_SIGINT_GIT_PID_FILE="$TEST_ROOT/sigint-git.pid"
   TEST_SIGINT_GIT_CHILD_PID_FILE="$TEST_ROOT/sigint-git-child.pid"
   TEST_SIGINT_ACTIVITY_FILE="$TEST_ROOT/sigint-child-activity"
+  TEST_SIGINT_STATUS_FILE="$TEST_ROOT/sigint-helper-status"
+  TEST_SIGINT_GROUP_STATE_FILE="$TEST_ROOT/sigint-group-state"
+  TEST_SIGINT_STAGE_PRESENT_FILE="$TEST_ROOT/sigint-stage-present"
+  TEST_SIGINT_ACTIVITY_BEFORE_FILE="$TEST_ROOT/sigint-activity-before"
+  TEST_SIGINT_ACTIVITY_AFTER_FILE="$TEST_ROOT/sigint-activity-after"
+  TEST_SIGINT_RESULT_FILE="$TEST_ROOT/sigint-result"
+  TEST_SIGINT_WORKER_PID_FILE="$TEST_ROOT/sigint-pty-worker.pid"
+  TEST_SIGINT_DRIVER_SCRIPT="$TEST_ROOT/sigint-driver.sh"
   TEST_SIGINT_STAGING_DIR="$PLUGINS_DIR/.karnel-plugin.sigint-test"
   TEST_SIGINT_STAGING_PATH="$TEST_SIGINT_STAGING_DIR/repository"
-  TEST_SIGINT_STATUS_FILE="$TEST_ROOT/sigint-helper-status"
-  TEST_SIGINT_OUTPUT_FILE="$TEST_ROOT/sigint-helper-output"
   TEST_SIGINT_REAL_TIMEOUT="$real_timeout"
-  TEST_SIGINT_TIMEOUT_PID=""
-  TEST_SIGINT_TIMEOUT_PGID=""
-  TEST_SIGINT_GIT_PGID=""
-  TEST_SIGINT_DRIVER_PID=""
-  export TEST_SIGINT_TIMEOUT_PID_FILE TEST_SIGINT_GIT_PID_FILE TEST_SIGINT_GIT_CHILD_PID_FILE
-  export TEST_SIGINT_ACTIVITY_FILE TEST_SIGINT_STAGING_PATH TEST_SIGINT_STATUS_FILE
-  export TEST_SIGINT_REAL_TIMEOUT
+  export TEST_SIGINT_TIMEOUT_PID_FILE TEST_SIGINT_DRIVER_PID_FILE TEST_SIGINT_GIT_PID_FILE
+  export TEST_SIGINT_GIT_CHILD_PID_FILE TEST_SIGINT_ACTIVITY_FILE TEST_SIGINT_STATUS_FILE
+  export TEST_SIGINT_GROUP_STATE_FILE TEST_SIGINT_STAGE_PRESENT_FILE
+  export TEST_SIGINT_ACTIVITY_BEFORE_FILE TEST_SIGINT_ACTIVITY_AFTER_FILE TEST_SIGINT_RESULT_FILE
+  export TEST_SIGINT_WORKER_PID_FILE TEST_SIGINT_DRIVER_SCRIPT TEST_SIGINT_STAGING_DIR
+  export TEST_SIGINT_STAGING_PATH TEST_SIGINT_REAL_TIMEOUT
   export PLUGIN_GIT_COMMAND_TIMEOUT_SECONDS=30
   export PLUGIN_GIT_SUPERVISOR_KILL_AFTER_SECONDS=1
   export PATH="$fake_bin:$PATH"
-
-  # shellcheck disable=SC2317 # Invoked by the EXIT trap in this isolated test.
-  sigint_test_cleanup() {
-    if [[ "${TEST_SIGINT_TIMEOUT_PGID:-}" =~ ^[0-9]+$ ]]; then
-      kill -KILL -- "-$TEST_SIGINT_TIMEOUT_PGID" 2>/dev/null || :
-    elif [[ "${TEST_SIGINT_TIMEOUT_PID:-}" =~ ^[0-9]+$ ]]; then
-      kill -KILL "$TEST_SIGINT_TIMEOUT_PID" 2>/dev/null || :
-    fi
-    if [[ "${TEST_SIGINT_GIT_PGID:-}" =~ ^[0-9]+$ ]]; then
-      kill -KILL -- "-$TEST_SIGINT_GIT_PGID" 2>/dev/null || :
-    fi
-    if [[ "${TEST_SIGINT_DRIVER_PID:-}" =~ ^[0-9]+$ ]]; then
-      wait "$TEST_SIGINT_DRIVER_PID" 2>/dev/null || :
-    fi
-  }
-  trap sigint_test_cleanup EXIT
+  export -f assert_no_live_process_group
 
   cat >"$fake_bin/timeout" <<'EOF'
 #!/usr/bin/env bash
@@ -1015,86 +1010,276 @@ printf '%s\n' "$child_pid" >"$TEST_SIGINT_GIT_CHILD_PID_FILE"
 trap 'exit 130' INT
 wait "$child_pid"
 EOF
-  chmod +x "$fake_bin/timeout" "$fake_bin/git" || return 1
+  cat >"$TEST_SIGINT_DRIVER_SCRIPT" <<'EOF'
+#!/usr/bin/env bash
+set -e
+source "$KARNEL_PATH/utils/bootstrap.sh"
+source "$KARNEL_PATH/utils/env.sh"
+source "$KARNEL_PATH/utils/colors.sh"
+source "$KARNEL_PATH/utils/log.sh"
+source "$KARNEL_PATH/tools/plugins/install.sh"
+printf '%s\n' "$$" >"$TEST_SIGINT_DRIVER_PID_FILE"
+mkdir -p "$TEST_SIGINT_STAGING_DIR"
 
-  (
-    if _plugin_git_with_timeout clone clone https://example.invalid/sigint.git "$TEST_SIGINT_STAGING_PATH"; then
-      helper_status=0
-    else
-      helper_status=$?
-    fi
-    printf '%s\n' "$helper_status" >"$TEST_SIGINT_STATUS_FILE"
-  ) >"$TEST_SIGINT_OUTPUT_FILE" 2>&1 &
-  TEST_SIGINT_DRIVER_PID="$!"
+set +e
+_plugin_git_with_timeout clone clone https://example.invalid/sigint.git "$TEST_SIGINT_STAGING_PATH"
+helper_status=$?
+set -e
+printf '%s\n' "$helper_status" >"$TEST_SIGINT_STATUS_FILE"
 
-  for ((attempt = 0; attempt < 100; attempt++)); do
-    if [[ -s "$TEST_SIGINT_TIMEOUT_PID_FILE" && -s "$TEST_SIGINT_GIT_PID_FILE" && -s "$TEST_SIGINT_GIT_CHILD_PID_FILE" && -s "$TEST_SIGINT_ACTIVITY_FILE" ]]; then
-      break
-    fi
-    if ! kill -0 "$TEST_SIGINT_DRIVER_PID" 2>/dev/null; then
-      log_error "SIGINT fixture exited before its Git child became active."
-      return 1
-    fi
-    sleep 0.05
-  done
-  [[ -s "$TEST_SIGINT_TIMEOUT_PID_FILE" && -s "$TEST_SIGINT_GIT_PID_FILE" && -s "$TEST_SIGINT_GIT_CHILD_PID_FILE" && -s "$TEST_SIGINT_ACTIVITY_FILE" ]] || return 1
-  timeout_pid="$(cat "$TEST_SIGINT_TIMEOUT_PID_FILE")" || return 1
+git_pid="$(cat "$TEST_SIGINT_GIT_PID_FILE")"
+if assert_no_live_process_group "$git_pid"; then
+  [[ -d "$TEST_SIGINT_STAGING_PATH" ]]
+  printf '%s\n' no-live-before-stage-cleanup >"$TEST_SIGINT_GROUP_STATE_FILE"
+else
+  printf '%s\n' live-before-stage-cleanup >"$TEST_SIGINT_GROUP_STATE_FILE"
+  kill -TERM -- "-$git_pid" 2>/dev/null || :
+  kill -KILL -- "-$git_pid" 2>/dev/null || :
+  exit 1
+fi
+
+printf '%s\n' present >"$TEST_SIGINT_STAGE_PRESENT_FILE"
+activity_before="$(wc -c <"$TEST_SIGINT_ACTIVITY_FILE")"
+printf '%s\n' "$activity_before" >"$TEST_SIGINT_ACTIVITY_BEFORE_FILE"
+rm -rf -- "$TEST_SIGINT_STAGING_DIR"
+sleep 0.2
+activity_after="$(wc -c <"$TEST_SIGINT_ACTIVITY_FILE")"
+printf '%s\n' "$activity_after" >"$TEST_SIGINT_ACTIVITY_AFTER_FILE"
+
+[[ "$helper_status" == 130 ]]
+[[ "$activity_after" == "$activity_before" ]]
+[[ ! -e "$TEST_SIGINT_STAGING_DIR" ]]
+printf '%s\n' passed >"$TEST_SIGINT_RESULT_FILE"
+EOF
+  chmod +x "$fake_bin/timeout" "$fake_bin/git" "$TEST_SIGINT_DRIVER_SCRIPT" || return 1
+
+  python3 - <<'PY'
+import errno
+import os
+import pty
+import select
+import signal
+import sys
+import termios
+import time
+
+output = bytearray()
+controller_pid = -1
+master_fd = -1
+controller_reaped = False
+test_ok = False
+
+def read_pid(variable):
+    with open(os.environ[variable], encoding="ascii") as handle:
+        value = handle.read().strip()
+    if not value:
+        raise FileNotFoundError(f"{variable} is not populated yet")
+    if not value.isdigit():
+        raise RuntimeError(f"invalid PID in {variable}: {value!r}")
+    return int(value)
+
+def proc_pgid(pid):
+    with open(f"/proc/{pid}/stat", encoding="ascii") as handle:
+        stat_line = handle.read()
+    fields = stat_line[stat_line.rfind(")") + 2 :].split()
+    return int(fields[2])
+
+def proc_children(pid):
+    with open(f"/proc/{pid}/task/{pid}/children", encoding="ascii") as handle:
+        return [int(item) for item in handle.read().split()]
+
+def drain(timeout=0.0):
+    if master_fd < 0:
+        return
+    while select.select([master_fd], [], [], timeout)[0]:
+        try:
+            output.extend(os.read(master_fd, 4096))
+        except OSError:
+            return
+        timeout = 0.0
+
+def kill_fixture_groups():
+    groups = set()
+    for variable in (
+        "TEST_SIGINT_WORKER_PID_FILE",
+        "TEST_SIGINT_DRIVER_PID_FILE",
+        "TEST_SIGINT_TIMEOUT_PID_FILE",
+        "TEST_SIGINT_GIT_PID_FILE",
+    ):
+        try:
+            groups.add(proc_pgid(read_pid(variable)))
+        except (OSError, ValueError, RuntimeError):
+            continue
+    for pgid in groups:
+        if pgid > 1 and pgid != os.getpgrp():
+            try:
+                os.killpg(pgid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+    time.sleep(0.05)
+    for pgid in groups:
+        if pgid > 1 and pgid != os.getpgrp():
+            try:
+                os.killpg(pgid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+
+try:
+    controller_pid, master_fd = pty.fork()
+    if controller_pid == 0:
+        try:
+            attrs = termios.tcgetattr(0)
+            attrs[3] |= termios.ISIG | termios.ICANON
+            attrs[6][termios.VINTR] = b"\x03"
+            termios.tcsetattr(0, termios.TCSANOW, attrs)
+            signal.signal(signal.SIGTTOU, signal.SIG_IGN)
+            ready_read, ready_write = os.pipe()
+            worker_pid = os.fork()
+            if worker_pid == 0:
+                os.close(ready_read)
+                os.setpgid(0, 0)
+                with open(os.environ["TEST_SIGINT_WORKER_PID_FILE"], "w", encoding="ascii") as handle:
+                    handle.write(f"{os.getpid()}\n")
+                os.write(ready_write, b"R")
+                os.close(ready_write)
+                driver = os.environ["TEST_SIGINT_DRIVER_SCRIPT"]
+                os.execv("/bin/bash", ["bash", "--noprofile", "--norc", driver])
+            os.close(ready_write)
+            if os.read(ready_read, 1) != b"R":
+                raise RuntimeError("PTY worker did not establish its process group")
+            os.close(ready_read)
+            try:
+                os.setpgid(worker_pid, worker_pid)
+            except OSError as error:
+                if error.errno not in (errno.EACCES, errno.EPERM):
+                    raise
+            os.tcsetpgrp(0, worker_pid)
+            _, worker_status = os.waitpid(worker_pid, 0)
+            os.tcsetpgrp(0, os.getpgrp())
+            if os.WIFEXITED(worker_status):
+                os._exit(os.WEXITSTATUS(worker_status))
+            os._exit(128 + os.WTERMSIG(worker_status))
+        except BaseException as error:
+            os.write(2, f"PTY controller failed: {error!r}\n".encode())
+            os._exit(2)
+
+    deadline = time.monotonic() + 12
+    ready = False
+    while time.monotonic() < deadline:
+        drain(0.05)
+        try:
+            driver_pid = read_pid("TEST_SIGINT_DRIVER_PID_FILE")
+            timeout_pid = read_pid("TEST_SIGINT_TIMEOUT_PID_FILE")
+            git_pid = read_pid("TEST_SIGINT_GIT_PID_FILE")
+            child_pid = read_pid("TEST_SIGINT_GIT_CHILD_PID_FILE")
+            foreground_pgid = os.tcgetpgrp(master_fd)
+            driver_pgid = proc_pgid(driver_pid)
+            timeout_pgid = proc_pgid(timeout_pid)
+            git_pgid = proc_pgid(git_pid)
+            child_pgid = proc_pgid(child_pid)
+            runners = proc_children(timeout_pid)
+            runner_pgid = proc_pgid(runners[0]) if runners else -1
+            with open(os.environ["TEST_SIGINT_ACTIVITY_FILE"], "rb") as handle:
+                activity_started = bool(handle.read(1))
+            if activity_started:
+                groups_match = (
+                    driver_pgid == foreground_pgid
+                    and timeout_pgid == foreground_pgid
+                    and runner_pgid == foreground_pgid
+                    and git_pgid == child_pgid
+                    and git_pgid != foreground_pgid
+                )
+                if not groups_match:
+                    raise RuntimeError(
+                        "PTY process groups are not isolated as expected: "
+                        f"foreground={foreground_pgid}, driver={driver_pgid}, "
+                        f"timeout={timeout_pgid}, runner={runner_pgid}, "
+                        f"git={git_pgid}, git_child={child_pgid}"
+                    )
+                ready = True
+                break
+        except (FileNotFoundError, ProcessLookupError, ValueError, OSError):
+            pass
+        time.sleep(0.03)
+    if not ready:
+        raise RuntimeError("PTY fixture did not reach a verified foreground/Git-group state")
+
+    # Writing VINTR to the PTY invokes terminal ISIG for its real foreground group.
+    os.write(master_fd, b"\x03")
+    result_path = os.environ["TEST_SIGINT_RESULT_FILE"]
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline and not os.path.exists(result_path):
+        drain(0.05)
+        done, worker_status = os.waitpid(controller_pid, os.WNOHANG)
+        if done:
+            controller_reaped = True
+            if not os.WIFEXITED(worker_status) or os.WEXITSTATUS(worker_status) != 0:
+                raise RuntimeError("PTY worker exited before completing cleanup assertions")
+            break
+    if not os.path.exists(result_path):
+        raise RuntimeError("Ctrl-C did not complete Git cleanup and staging assertions")
+
+    with open(os.environ["TEST_SIGINT_STATUS_FILE"], encoding="ascii") as handle:
+        helper_status = handle.read().strip()
+    with open(os.environ["TEST_SIGINT_GROUP_STATE_FILE"], encoding="ascii") as handle:
+        group_state = handle.read().strip()
+    with open(os.environ["TEST_SIGINT_STAGE_PRESENT_FILE"], encoding="ascii") as handle:
+        stage_state = handle.read().strip()
+    with open(os.environ["TEST_SIGINT_ACTIVITY_BEFORE_FILE"], encoding="ascii") as handle:
+        activity_before = handle.read().strip()
+    with open(os.environ["TEST_SIGINT_ACTIVITY_AFTER_FILE"], encoding="ascii") as handle:
+        activity_after = handle.read().strip()
+    if helper_status != "130":
+        raise RuntimeError(f"SIGINT helper status was {helper_status}, expected 130")
+    if group_state != "no-live-before-stage-cleanup" or stage_state != "present":
+        raise RuntimeError("Git group was not confirmed empty before staging cleanup")
+    if activity_before != activity_after:
+        raise RuntimeError("Git descendant wrote to staging after the cleanup boundary")
+    if os.path.exists(os.environ["TEST_SIGINT_STAGING_DIR"]):
+        raise RuntimeError("staging directory remained after the cleanup assertion")
+
+    if not controller_reaped:
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            drain(0.05)
+            done, worker_status = os.waitpid(controller_pid, os.WNOHANG)
+            if done:
+                controller_reaped = True
+                break
+        if not controller_reaped or not os.WIFEXITED(worker_status) or os.WEXITSTATUS(worker_status) != 0:
+            raise RuntimeError("PTY controller did not exit cleanly")
+    test_ok = True
+except BaseException as error:
+    drain(0.0)
+    print(f"SIGINT PTY regression failed: {error}", file=sys.stderr)
+    if output:
+        print(output.decode(errors="replace"), file=sys.stderr)
+finally:
+    if not test_ok:
+        kill_fixture_groups()
+        if controller_pid > 0 and not controller_reaped:
+            try:
+                os.kill(controller_pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+            try:
+                os.waitpid(controller_pid, 0)
+            except ChildProcessError:
+                pass
+    if master_fd >= 0:
+        os.close(master_fd)
+
+if not test_ok:
+    raise SystemExit(1)
+PY
+
   git_pid="$(cat "$TEST_SIGINT_GIT_PID_FILE")" || return 1
-  child_pid="$(cat "$TEST_SIGINT_GIT_CHILD_PID_FILE")" || return 1
-  [[ "$timeout_pid" =~ ^[0-9]+$ && "$git_pid" =~ ^[0-9]+$ && "$child_pid" =~ ^[0-9]+$ ]] || return 1
-  TEST_SIGINT_TIMEOUT_PID="$timeout_pid"
-  TEST_SIGINT_GIT_PGID="$git_pid"
-
-  for ((attempt = 0; attempt < 100; attempt++)); do
-    if IFS= read -r timeout_stat <"/proc/$timeout_pid/stat"; then
-      proc_rest="${timeout_stat##*) }"
-      read -r _ _ timeout_pgid _ <<<"$proc_rest"
-      [[ "$timeout_pgid" == "$timeout_pid" ]] && break
-    fi
-    sleep 0.02
-  done
-  test_pid="$BASHPID"
-  IFS= read -r timeout_stat <"/proc/$timeout_pid/stat" || return 1
-  proc_rest="${timeout_stat##*) }"
-  read -r _ _ timeout_pgid _ <<<"$proc_rest"
-  IFS= read -r git_stat <"/proc/$git_pid/stat" || return 1
-  proc_rest="${git_stat##*) }"
-  read -r _ _ git_pgid _ <<<"$proc_rest"
-  IFS= read -r timeout_stat <"/proc/$test_pid/stat" || return 1
-  proc_rest="${timeout_stat##*) }"
-  read -r _ _ test_pgid _ <<<"$proc_rest"
-  [[ "$timeout_pgid" == "$timeout_pid" && "$git_pgid" == "$git_pid" && "$timeout_pgid" != "$test_pgid" ]] || {
-    log_error "SIGINT test could not isolate the timeout foreground group."
-    return 1
-  }
-  TEST_SIGINT_TIMEOUT_PGID="$timeout_pgid"
-
-  # INT the timeout foreground group, before the 30-second timeout; Git runs in its own group.
-  kill -INT -- "-$timeout_pgid" || return 1
-  wait "$TEST_SIGINT_DRIVER_PID" || return 1
-  TEST_SIGINT_DRIVER_PID=""
-  helper_status="$(cat "$TEST_SIGINT_STATUS_FILE")" || return 1
-  [[ "$helper_status" == 130 ]] || {
-    log_error "SIGINT cleanup returned $helper_status instead of 130."
-    return 1
-  }
-
-  # Bash wait reaps only Git's direct child; this group check proves no live
-  # process remains before removing the staging path.
-  if ! assert_no_live_process_group "$git_pgid"; then
-    log_error "A live process remained in the Git group before staging cleanup."
-    return 1
-  fi
-  [[ -d "$TEST_SIGINT_STAGING_PATH" ]] || return 1
-  child_activity_before="$(wc -c <"$TEST_SIGINT_ACTIVITY_FILE")" || return 1
-  rm -rf -- "$TEST_SIGINT_STAGING_DIR" || return 1
-  sleep 0.2
-  [[ "$(wc -c <"$TEST_SIGINT_ACTIVITY_FILE")" == "$child_activity_before" ]] || return 1
+  [[ "$(cat "$TEST_SIGINT_STATUS_FILE")" == 130 ]] || return 1
+  [[ "$(cat "$TEST_SIGINT_GROUP_STATE_FILE")" == "no-live-before-stage-cleanup" ]] || return 1
+  [[ "$(cat "$TEST_SIGINT_STAGE_PRESENT_FILE")" == present ]] || return 1
+  [[ "$(cat "$TEST_SIGINT_ACTIVITY_BEFORE_FILE")" == "$(cat "$TEST_SIGINT_ACTIVITY_AFTER_FILE")" ]] || return 1
   [[ ! -e "$TEST_SIGINT_STAGING_DIR" ]] || return 1
-  assert_no_live_process_group "$git_pgid" || return 1
-  TEST_SIGINT_TIMEOUT_PID=""
-  TEST_SIGINT_TIMEOUT_PGID=""
-  TEST_SIGINT_GIT_PGID=""
+  assert_no_live_process_group "$git_pid" || return 1
 }
 
 test_registry_root_is_pinned_and_verified() {
