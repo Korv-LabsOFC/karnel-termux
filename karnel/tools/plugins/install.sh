@@ -902,21 +902,40 @@ _plugin_git_with_timeout() {
   # shellcheck disable=SC2016 # The inner Bash, not this shell, expands the runner variables.
   runner='
     set -m
-    "$@" &
-    git_pid=$!
+    git_pid=""
+    pending_signal=""
+    pending_exit_status=0
     cleanup_git_group() {
       local signal="$1" exit_status="$2"
       trap "" HUP INT QUIT TERM
-      kill -"$signal" -- "-$git_pid" 2>/dev/null || :
-      # No grace interval for Git-group members that remain after signal forwarding.
-      kill -KILL -- "-$git_pid" 2>/dev/null || :
-      wait "$git_pid" 2>/dev/null || :
+      if [[ -n "$git_pid" ]]; then
+        kill -"$signal" -- "-$git_pid" 2>/dev/null || :
+        # No grace interval for Git-group members that remain after signal forwarding.
+        kill -KILL -- "-$git_pid" 2>/dev/null || :
+        wait "$git_pid" 2>/dev/null || :
+      fi
       exit "$exit_status"
     }
-    trap "cleanup_git_group TERM 124" TERM
-    trap "cleanup_git_group HUP 129" HUP
-    trap "cleanup_git_group INT 130" INT
-    trap "cleanup_git_group QUIT 131" QUIT
+    record_or_cleanup_git_group() {
+      local signal="$1" exit_status="$2"
+      if [[ -z "$git_pid" ]]; then
+        if [[ -z "$pending_signal" ]]; then
+          pending_signal="$signal"
+          pending_exit_status="$exit_status"
+        fi
+        return
+      fi
+      cleanup_git_group "$signal" "$exit_status"
+    }
+    trap "record_or_cleanup_git_group TERM 124" TERM
+    trap "record_or_cleanup_git_group HUP 129" HUP
+    trap "record_or_cleanup_git_group INT 130" INT
+    trap "record_or_cleanup_git_group QUIT 131" QUIT
+    "$@" &
+    git_pid=$!
+    if [[ -n "$pending_signal" ]]; then
+      cleanup_git_group "$pending_signal" "$pending_exit_status"
+    fi
     wait "$git_pid" 2>/dev/null
   '
   # Run timeout without --foreground so it and its runner use a separate group.

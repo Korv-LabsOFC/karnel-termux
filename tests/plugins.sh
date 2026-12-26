@@ -973,6 +973,8 @@ test_git_sigint_stops_group_before_staging_cleanup() {
   TEST_SIGINT_RESULT_FILE="$TEST_ROOT/sigint-result"
   TEST_SIGINT_WORKER_PID_FILE="$TEST_ROOT/sigint-pty-worker.pid"
   TEST_SIGINT_WORKER_STATUS_FILE="$TEST_ROOT/sigint-worker-status"
+  TEST_SIGINT_PENDING_PID_WINDOW_FILE="$TEST_ROOT/sigint-pending-pid-window"
+  TEST_SIGINT_BASH_ENV_FILE="$TEST_ROOT/sigint-bash-env"
   TEST_SIGINT_DRIVER_SCRIPT="$TEST_ROOT/sigint-driver.sh"
   TEST_SIGINT_STAGING_DIR="$PLUGINS_DIR/.karnel-plugin.sigint-test"
   TEST_SIGINT_STAGING_PATH="$TEST_SIGINT_STAGING_DIR/repository"
@@ -982,13 +984,27 @@ test_git_sigint_stops_group_before_staging_cleanup() {
   export TEST_SIGINT_GROUP_STATE_FILE TEST_SIGINT_STAGE_PRESENT_FILE
   export TEST_SIGINT_ACTIVITY_BEFORE_FILE TEST_SIGINT_ACTIVITY_AFTER_FILE TEST_SIGINT_RESULT_FILE
   export TEST_SIGINT_WORKER_PID_FILE TEST_SIGINT_WORKER_STATUS_FILE TEST_SIGINT_DRIVER_SCRIPT
+  export TEST_SIGINT_PENDING_PID_WINDOW_FILE TEST_SIGINT_BASH_ENV_FILE
   export TEST_SIGINT_STAGING_DIR
   export TEST_SIGINT_STAGING_PATH TEST_SIGINT_REAL_TIMEOUT
+  export BASH_ENV="$TEST_SIGINT_BASH_ENV_FILE"
   export PLUGIN_GIT_COMMAND_TIMEOUT_SECONDS=30
   export PLUGIN_GIT_SUPERVISOR_KILL_AFTER_SECONDS=1
   export PATH="$fake_bin:$PATH"
   export -f assert_no_live_process_group
 
+  cat >"$TEST_SIGINT_BASH_ENV_FILE" <<'EOF'
+if [[ "$0" == "_" ]]; then
+  trap 'case "$BASH_COMMAND" in
+    "git_pid="*)
+      if [[ ! -e "$TEST_SIGINT_PENDING_PID_WINDOW_FILE" ]]; then
+        : >"$TEST_SIGINT_PENDING_PID_WINDOW_FILE"
+        sleep 1
+      fi
+      ;;
+  esac' DEBUG
+fi
+EOF
   cat >"$fake_bin/timeout" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$$" >"$TEST_SIGINT_TIMEOUT_PID_FILE"
@@ -1213,7 +1229,10 @@ try:
             runner_pgid = proc_pgid(runners[0]) if runners else -1
             with open(os.environ["TEST_SIGINT_ACTIVITY_FILE"], "rb") as handle:
                 activity_started = bool(handle.read(1))
-            if activity_started:
+            pending_pid_window = os.path.exists(
+                os.environ["TEST_SIGINT_PENDING_PID_WINDOW_FILE"]
+            )
+            if activity_started and pending_pid_window:
                 groups_match = (
                     driver_pgid == foreground_pgid
                     and worker_pgid == foreground_pgid
