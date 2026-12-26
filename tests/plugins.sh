@@ -975,7 +975,6 @@ test_git_sigint_stops_group_before_staging_cleanup() {
   TEST_SIGINT_WORKER_STATUS_FILE="$TEST_ROOT/sigint-worker-status"
   TEST_SIGINT_RUNNER_PID_FILE="$TEST_ROOT/sigint-runner.pid"
   TEST_SIGINT_PENDING_PID_WINDOW_FILE="$TEST_ROOT/sigint-pending-pid-window"
-  TEST_SIGINT_PENDING_PID_RELEASE_FILE="$TEST_ROOT/sigint-pending-pid-release"
   TEST_SIGINT_SIGNAL_SEEN_FILE="$TEST_ROOT/sigint-runner-signal-seen"
   TEST_SIGINT_BASH_ENV_FILE="$TEST_ROOT/sigint-bash-env"
   TEST_SIGINT_DRIVER_SCRIPT="$TEST_ROOT/sigint-driver.sh"
@@ -988,7 +987,7 @@ test_git_sigint_stops_group_before_staging_cleanup() {
   export TEST_SIGINT_ACTIVITY_BEFORE_FILE TEST_SIGINT_ACTIVITY_AFTER_FILE TEST_SIGINT_RESULT_FILE
   export TEST_SIGINT_WORKER_PID_FILE TEST_SIGINT_WORKER_STATUS_FILE TEST_SIGINT_DRIVER_SCRIPT
   export TEST_SIGINT_RUNNER_PID_FILE
-  export TEST_SIGINT_PENDING_PID_WINDOW_FILE TEST_SIGINT_PENDING_PID_RELEASE_FILE
+  export TEST_SIGINT_PENDING_PID_WINDOW_FILE
   export TEST_SIGINT_SIGNAL_SEEN_FILE TEST_SIGINT_BASH_ENV_FILE
   export TEST_SIGINT_STAGING_DIR
   export TEST_SIGINT_STAGING_PATH TEST_SIGINT_REAL_TIMEOUT
@@ -1004,11 +1003,10 @@ if [[ "$0" == "_" ]]; then
     case "$BASH_COMMAND" in
       'git_pid=$!'*)
       if [[ ! -e "$TEST_SIGINT_PENDING_PID_WINDOW_FILE" ]]; then
-        trap 'record_or_cleanup_git_group INT 130; : >"$TEST_SIGINT_SIGNAL_SEEN_FILE"' INT
+        trap 'printf "%s\n" "${git_pid:-pending}" >"$TEST_SIGINT_SIGNAL_SEEN_FILE"; record_or_cleanup_git_group INT 130' INT
         : >"$TEST_SIGINT_PENDING_PID_WINDOW_FILE"
-        while [[ ! -e "$TEST_SIGINT_PENDING_PID_RELEASE_FILE" ]]; do
-          sleep 0.02
-        done
+        kill -STOP "$BASHPID"
+        :
       fi
       ;;
     esac
@@ -1147,6 +1145,29 @@ def proc_pgid(pid):
     fields = stat_line[stat_line.rfind(")") + 2 :].split()
     return int(fields[2])
 
+def proc_state(pid):
+    with open(f"/proc/{pid}/stat", encoding="ascii") as handle:
+        stat_line = handle.read()
+    fields = stat_line[stat_line.rfind(")") + 2 :].split()
+    return fields[0]
+
+def sigint_pending(pid):
+    mask = 1 << (signal.SIGINT - 1)
+    pending = 0
+    with open(f"/proc/{pid}/status", encoding="ascii") as handle:
+        for line in handle:
+            if line.startswith(("SigPnd:", "ShdPnd:")):
+                pending |= int(line.split()[1], 16)
+    return bool(pending & mask)
+
+def sigint_handler_caught(pid):
+    mask = 1 << (signal.SIGINT - 1)
+    with open(f"/proc/{pid}/status", encoding="ascii") as handle:
+        for line in handle:
+            if line.startswith("SigCgt:"):
+                return bool(int(line.split()[1], 16) & mask)
+    return False
+
 def proc_children(pid):
     with open(f"/proc/{pid}/task/{pid}/children", encoding="ascii") as handle:
         return [int(item) for item in handle.read().split()]
@@ -1250,13 +1271,17 @@ try:
             git_pgid = proc_pgid(git_pid)
             child_pgid = proc_pgid(child_pid)
             runners = proc_children(timeout_pid)
-            runner_pgid = proc_pgid(runners[0]) if runners else -1
+            runner_pid = runners[0] if runners else -1
+            runner_pgid = proc_pgid(runner_pid) if runner_pid > 0 else -1
+            runner_state = proc_state(runner_pid) if runner_pid > 0 else ""
             with open(os.environ["TEST_SIGINT_ACTIVITY_FILE"], "rb") as handle:
                 activity_started = bool(handle.read(1))
             pending_pid_window = os.path.exists(
                 os.environ["TEST_SIGINT_PENDING_PID_WINDOW_FILE"]
             )
-            if activity_started and pending_pid_window:
+            if activity_started and pending_pid_window and runner_state == "T":
+                if not sigint_handler_caught(runner_pid):
+                    raise RuntimeError("runner SIGINT handler was not installed before its pending-PID stop")
                 groups_match = (
                     driver_pgid == foreground_pgid
                     and worker_pgid == foreground_pgid
@@ -1276,7 +1301,7 @@ try:
                         f"git={git_pgid}, git_child={child_pgid}"
                     )
                 with open(os.environ["TEST_SIGINT_RUNNER_PID_FILE"], "w", encoding="ascii") as handle:
-                    handle.write(f"{runners[0]}\n")
+                    handle.write(f"{runner_pid}\n")
                 ready = True
                 break
         except (FileNotFoundError, ProcessLookupError, ValueError, OSError):
@@ -1285,19 +1310,31 @@ try:
     if not ready:
         raise RuntimeError("PTY fixture did not reach a verified foreground/Git-group state")
 
-    # VINTR targets the foreground driver; its trap relays SIGINT to the runner PID.
+    # VINTR reaches the foreground driver; the runner is stopped before git_pid assignment.
+    runner_pid = read_pid("TEST_SIGINT_RUNNER_PID_FILE")
+    if proc_state(runner_pid) != "T":
+        raise RuntimeError("runner left the deterministic pending-PID stop before VINTR")
+    if sigint_pending(runner_pid):
+        raise RuntimeError("runner already had SIGINT pending before PTY VINTR")
     os.write(master_fd, b"\x03")
+    pending_deadline = time.monotonic() + 5
+    while time.monotonic() < pending_deadline and not sigint_pending(runner_pid):
+        drain(0.05)
+    if not sigint_pending(runner_pid):
+        raise RuntimeError("PTY VINTR was not relayed as SIGINT to the stopped runner")
+    if proc_state(runner_pid) != "T":
+        raise RuntimeError("runner resumed before the harness observed SIGINT pending")
+    os.kill(runner_pid, signal.SIGCONT)
     signal_seen_path = os.environ["TEST_SIGINT_SIGNAL_SEEN_FILE"]
-    release_path = os.environ["TEST_SIGINT_PENDING_PID_RELEASE_FILE"]
     signal_deadline = time.monotonic() + 5
     while time.monotonic() < signal_deadline and not os.path.exists(signal_seen_path):
         drain(0.05)
     if not os.path.exists(signal_seen_path):
-        with open(release_path, "wb"):
-            pass
-        raise RuntimeError("runner did not record SIGINT while the Git PID was pending")
-    with open(release_path, "wb"):
-        pass
+        raise RuntimeError("resumed runner did not record SIGINT before Git PID assignment")
+    with open(signal_seen_path, encoding="ascii") as handle:
+        signal_git_pid = handle.read().strip()
+    if signal_git_pid != "pending":
+        raise RuntimeError(f"runner handled SIGINT after Git PID assignment: pid={signal_git_pid}")
     result_path = os.environ["TEST_SIGINT_RESULT_FILE"]
     deadline = time.monotonic() + 15
     while time.monotonic() < deadline and not os.path.exists(result_path):
