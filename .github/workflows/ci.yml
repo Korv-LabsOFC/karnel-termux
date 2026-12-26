@@ -18,7 +18,10 @@ concurrency:
 jobs:
   check:
     name: Syntax, ShellCheck, tests, package
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
+    env:
+      # Refresh monthly or earlier for a relevant security fix; never exceed 90 days.
+      UBUNTU_SNAPSHOT_ID: '20261226T160000Z'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -26,7 +29,20 @@ jobs:
           node-version: 22
           registry-url: https://registry.npmjs.org
       - name: Install validation tools
-        run: sudo apt-get update && sudo apt-get install -y shellcheck zsh
+        run: |
+          [[ "$UBUNTU_SNAPSHOT_ID" =~ ^[0-9]{8}T[0-9]{6}Z$ ]]
+          snapshot_epoch=$(date -u -d "${UBUNTU_SNAPSHOT_ID:0:8} ${UBUNTU_SNAPSHOT_ID:9:2}:${UBUNTU_SNAPSHOT_ID:11:2}:${UBUNTU_SNAPSHOT_ID:13:2} UTC" +%s)
+          now_epoch=$(date -u +%s)
+          if (( snapshot_epoch > now_epoch || now_epoch - snapshot_epoch > 90 * 24 * 60 * 60 )); then
+            echo "::error::Refresh UBUNTU_SNAPSHOT_ID; it must be current and no older than 90 days."
+            exit 1
+          fi
+          sudo apt install --yes --update --snapshot "$UBUNTU_SNAPSHOT_ID" \
+            jq=1.8.1-4ubuntu2.2 shellcheck=0.11.0-2 zsh
+          test "$(dpkg-query -W -f='${Version}' jq)" = '1.8.1-4ubuntu2.2'
+          test "$(dpkg-query -W -f='${Version}' shellcheck)" = '0.11.0-2'
+          jq --version
+          shellcheck --version
       - name: Run complete validation
         env:
           HOME: ${{ runner.temp }}/home
