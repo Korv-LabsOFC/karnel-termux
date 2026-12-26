@@ -922,18 +922,19 @@ _plugin_git_with_timeout() {
   # Run timeout without --foreground so it and its runner use a separate group.
   # This shell stays in the terminal group and relays signals while it waits for
   # Git cleanup, keeping staging removal in the caller after a real Ctrl-C.
+  # Signal timeout itself; GNU timeout forwards to its runner group and waits.
   previous_int_trap="$(trap -p INT)"
   previous_hup_trap="$(trap -p HUP)"
   previous_quit_trap="$(trap -p QUIT)"
   previous_term_trap="$(trap -p TERM)"
-  trap 'signal_status=130; pending_signal=INT; if [[ -n "$timeout_pid" ]]; then kill -INT -- "-$timeout_pid" 2>/dev/null || :; pending_signal=""; fi' INT
-  trap 'signal_status=129; pending_signal=HUP; if [[ -n "$timeout_pid" ]]; then kill -HUP -- "-$timeout_pid" 2>/dev/null || :; pending_signal=""; fi' HUP
-  trap 'signal_status=131; pending_signal=QUIT; if [[ -n "$timeout_pid" ]]; then kill -QUIT -- "-$timeout_pid" 2>/dev/null || :; pending_signal=""; fi' QUIT
-  trap 'signal_status=124; pending_signal=TERM; if [[ -n "$timeout_pid" ]]; then kill -TERM -- "-$timeout_pid" 2>/dev/null || :; pending_signal=""; fi' TERM
+  trap 'signal_status=130; pending_signal=INT; if [[ -n "$timeout_pid" ]]; then kill -INT "$timeout_pid" 2>/dev/null || :; pending_signal=""; fi' INT
+  trap 'signal_status=129; pending_signal=HUP; if [[ -n "$timeout_pid" ]]; then kill -HUP "$timeout_pid" 2>/dev/null || :; pending_signal=""; fi' HUP
+  trap 'signal_status=131; pending_signal=QUIT; if [[ -n "$timeout_pid" ]]; then kill -QUIT "$timeout_pid" 2>/dev/null || :; pending_signal=""; fi' QUIT
+  trap 'signal_status=124; pending_signal=TERM; if [[ -n "$timeout_pid" ]]; then kill -TERM "$timeout_pid" 2>/dev/null || :; pending_signal=""; fi' TERM
   timeout -k "$PLUGIN_GIT_SUPERVISOR_KILL_AFTER_SECONDS" "$PLUGIN_GIT_COMMAND_TIMEOUT_SECONDS" bash -c "$runner" _ git "$@" &
   timeout_pid=$!
   if [[ -n "$pending_signal" ]]; then
-    kill -"$pending_signal" -- "-$timeout_pid" 2>/dev/null || :
+    kill -"$pending_signal" "$timeout_pid" 2>/dev/null || :
     pending_signal=""
   fi
   if wait "$timeout_pid"; then

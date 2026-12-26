@@ -972,6 +972,7 @@ test_git_sigint_stops_group_before_staging_cleanup() {
   TEST_SIGINT_ACTIVITY_AFTER_FILE="$TEST_ROOT/sigint-activity-after"
   TEST_SIGINT_RESULT_FILE="$TEST_ROOT/sigint-result"
   TEST_SIGINT_WORKER_PID_FILE="$TEST_ROOT/sigint-pty-worker.pid"
+  TEST_SIGINT_WORKER_STATUS_FILE="$TEST_ROOT/sigint-worker-status"
   TEST_SIGINT_DRIVER_SCRIPT="$TEST_ROOT/sigint-driver.sh"
   TEST_SIGINT_STAGING_DIR="$PLUGINS_DIR/.karnel-plugin.sigint-test"
   TEST_SIGINT_STAGING_PATH="$TEST_SIGINT_STAGING_DIR/repository"
@@ -980,7 +981,8 @@ test_git_sigint_stops_group_before_staging_cleanup() {
   export TEST_SIGINT_GIT_CHILD_PID_FILE TEST_SIGINT_ACTIVITY_FILE TEST_SIGINT_STATUS_FILE
   export TEST_SIGINT_GROUP_STATE_FILE TEST_SIGINT_STAGE_PRESENT_FILE
   export TEST_SIGINT_ACTIVITY_BEFORE_FILE TEST_SIGINT_ACTIVITY_AFTER_FILE TEST_SIGINT_RESULT_FILE
-  export TEST_SIGINT_WORKER_PID_FILE TEST_SIGINT_DRIVER_SCRIPT TEST_SIGINT_STAGING_DIR
+  export TEST_SIGINT_WORKER_PID_FILE TEST_SIGINT_WORKER_STATUS_FILE TEST_SIGINT_DRIVER_SCRIPT
+  export TEST_SIGINT_STAGING_DIR
   export TEST_SIGINT_STAGING_PATH TEST_SIGINT_REAL_TIMEOUT
   export PLUGIN_GIT_COMMAND_TIMEOUT_SECONDS=30
   export PLUGIN_GIT_SUPERVISOR_KILL_AFTER_SECONDS=1
@@ -1030,10 +1032,15 @@ set +e
 _plugin_git_with_timeout clone clone https://example.invalid/sigint.git "$TEST_SIGINT_STAGING_PATH"
 helper_status=$?
 set -e
-restored_int_trap="$(trap -p INT)"
-[[ "$restored_int_trap" == "$expected_int_trap" && "$old_int_handler_invoked" == 0 ]]
-trap - INT
 printf '%s\n' "$helper_status" >"$TEST_SIGINT_STATUS_FILE"
+restored_int_trap="$(trap -p INT)"
+trap_restored=1
+if [[ "$restored_int_trap" != "$expected_int_trap" || "$old_int_handler_invoked" != 0 ]]; then
+  trap_restored=0
+  printf 'SIGINT trap restore mismatch: expected=%q actual=%q old-handler=%s\n' \
+    "$expected_int_trap" "$restored_int_trap" "$old_int_handler_invoked" >&2
+fi
+trap - INT
 
 git_pid="$(cat "$TEST_SIGINT_GIT_PID_FILE")"
 if assert_no_live_process_group "$git_pid"; then
@@ -1057,6 +1064,7 @@ printf '%s\n' "$activity_after" >"$TEST_SIGINT_ACTIVITY_AFTER_FILE"
 [[ "$helper_status" == 130 ]]
 [[ "$activity_after" == "$activity_before" ]]
 [[ ! -e "$TEST_SIGINT_STAGING_DIR" ]]
+[[ "$trap_restored" == 1 ]]
 printf '%s\n' passed >"$TEST_SIGINT_RESULT_FILE"
 EOF
   chmod +x "$fake_bin/timeout" "$fake_bin/git" "$TEST_SIGINT_DRIVER_SCRIPT" || return 1
@@ -1085,6 +1093,13 @@ def read_pid(variable):
     if not value.isdigit():
         raise RuntimeError(f"invalid PID in {variable}: {value!r}")
     return int(value)
+
+def optional_text(variable):
+    try:
+        with open(os.environ[variable], encoding="ascii") as handle:
+            return handle.read().strip()
+    except OSError:
+        return "<missing>"
 
 def proc_pgid(pid):
     with open(f"/proc/{pid}/stat", encoding="ascii") as handle:
@@ -1165,6 +1180,12 @@ try:
             _, worker_status = os.waitpid(worker_pid, 0)
             os.tcsetpgrp(0, os.getpgrp())
             if os.WIFEXITED(worker_status):
+                worker_result = f"exit:{os.WEXITSTATUS(worker_status)}"
+            else:
+                worker_result = f"signal:{os.WTERMSIG(worker_status)}"
+            with open(os.environ["TEST_SIGINT_WORKER_STATUS_FILE"], "w", encoding="ascii") as handle:
+                handle.write(f"{worker_result}\n")
+            if os.WIFEXITED(worker_status):
                 os._exit(os.WEXITSTATUS(worker_status))
             os._exit(128 + os.WTERMSIG(worker_status))
         except BaseException as error:
@@ -1225,11 +1246,21 @@ try:
     deadline = time.monotonic() + 15
     while time.monotonic() < deadline and not os.path.exists(result_path):
         drain(0.05)
-        done, worker_status = os.waitpid(controller_pid, os.WNOHANG)
+        done, controller_status = os.waitpid(controller_pid, os.WNOHANG)
         if done:
             controller_reaped = True
-            if not os.WIFEXITED(worker_status) or os.WEXITSTATUS(worker_status) != 0:
-                raise RuntimeError("PTY worker exited before completing cleanup assertions")
+            if not os.WIFEXITED(controller_status) or os.WEXITSTATUS(controller_status) != 0:
+                if os.WIFEXITED(controller_status):
+                    controller_result = f"exit:{os.WEXITSTATUS(controller_status)}"
+                else:
+                    controller_result = f"signal:{os.WTERMSIG(controller_status)}"
+                raise RuntimeError(
+                    "PTY worker exited before cleanup assertions "
+                    f"(controller={controller_result}, "
+                    f"worker={optional_text('TEST_SIGINT_WORKER_STATUS_FILE')}, "
+                    f"helper={optional_text('TEST_SIGINT_STATUS_FILE')}, "
+                    f"group={optional_text('TEST_SIGINT_GROUP_STATE_FILE')})"
+                )
             break
     if not os.path.exists(result_path):
         raise RuntimeError("Ctrl-C did not complete Git cleanup and staging assertions")
@@ -1257,11 +1288,15 @@ try:
         deadline = time.monotonic() + 3
         while time.monotonic() < deadline:
             drain(0.05)
-            done, worker_status = os.waitpid(controller_pid, os.WNOHANG)
+            done, controller_status = os.waitpid(controller_pid, os.WNOHANG)
             if done:
                 controller_reaped = True
                 break
-        if not controller_reaped or not os.WIFEXITED(worker_status) or os.WEXITSTATUS(worker_status) != 0:
+        if (
+            not controller_reaped
+            or not os.WIFEXITED(controller_status)
+            or os.WEXITSTATUS(controller_status) != 0
+        ):
             raise RuntimeError("PTY controller did not exit cleanly")
     test_ok = True
 except BaseException as error:
