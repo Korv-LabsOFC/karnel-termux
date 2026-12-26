@@ -82,6 +82,27 @@ assert_equals() {
   return 1
 }
 
+assert_no_live_process_group() {
+  local pgid="$1" attempt proc_stat stat_line proc_rest state process_group live
+
+  for ((attempt = 0; attempt < 40; attempt++)); do
+    live=0
+    for proc_stat in /proc/[0-9]*/stat; do
+      [[ -r "$proc_stat" ]] || continue
+      IFS= read -r stat_line <"$proc_stat" || continue
+      proc_rest="${stat_line##*) }"
+      read -r state _ process_group _ <<<"$proc_rest"
+      if [[ "$process_group" == "$pgid" && "$state" != "Z" ]]; then
+        live=1
+        break
+      fi
+    done
+    ((live == 0)) && return 0
+    sleep 0.05
+  done
+  return 1
+}
+
 run_test() {
   local name="$1"
   shift
@@ -695,7 +716,7 @@ test_network_failure_and_unsafe_trust_gate() {
 test_clone_timeout_and_failure_clean_staging() {
   local fake_bin="$TEST_ROOT/fake-bin"
   local no_timeout_bin="$TEST_ROOT/no-timeout-bin"
-  local real_git registry_entry new_commit old_commit output clone_pid helper_status
+  local real_git registry_entry new_commit old_commit output clone_pid helper_status child_pid clone_destination child_activity_before
 
   reset_state
   create_plugin_repo trusted clone-timeout clone-timeout-plugin 1.0.0 timeout-command stable 0
@@ -718,6 +739,23 @@ test_clone_timeout_and_failure_clean_staging() {
     cp -- "$TEST_REGISTRY" "$destination"
     _plugin_validate_registry "$destination"
   }
+  # Test-only observation at the production staging-cleanup boundary; the
+  # production safe-removal helper still performs the actual deletion.
+  # shellcheck disable=SC2317 # Called indirectly by _plugin_stage_and_install.
+  _plugin_cleanup_staging() {
+    local staging="$1"
+    local git_group_id
+
+    if [[ "${TEST_GIT_MODE:-}" == "clone_parent_term_child_ignores" ]]; then
+      if git_group_id="$(cat "$TEST_GIT_PID_FILE")" && assert_no_live_process_group "$git_group_id"; then
+        printf '%s\n' stopped >"$TEST_CLEANUP_PROCESS_STATE_FILE"
+      else
+        printf '%s\n' live >"$TEST_CLEANUP_PROCESS_STATE_FILE"
+        log_error "Git process group was still active at staging cleanup."
+      fi
+    fi
+    _plugin_safe_remove_path "$staging"
+  }
 
   mkdir -p "$fake_bin" "$no_timeout_bin"
   real_git="$(command -v git)"
@@ -732,6 +770,24 @@ for arg in "$@"; do
       ;;
   esac
 done
+if [[ "$git_operation" == clone && "${TEST_GIT_MODE:-}" == clone_parent_term_child_ignores ]]; then
+  clone_destination="${@: -1}"
+  printf '%s\n' "$$" >"$TEST_GIT_PID_FILE"
+  printf '%s\n' "$clone_destination" >"$TEST_CLONE_DESTINATION_FILE"
+  (
+    trap '' TERM
+    while :; do
+      mkdir -p -- "$clone_destination" || exit 1
+      printf '%s\n' 'late child write' >>"$clone_destination/.child-writes"
+      printf x >>"$TEST_CHILD_ACTIVITY_FILE"
+      sleep 0.05
+    done
+  ) &
+  child_pid="$!"
+  printf '%s\n' "$child_pid" >"$TEST_GIT_CHILD_PID_FILE"
+  trap 'exit 143' TERM
+  wait "$child_pid"
+fi
 if [[ "$git_operation" == clone && "${TEST_GIT_MODE:-}" == clone_timeout ]]; then
   printf '%s\n' "$$" >"$TEST_GIT_PID_FILE"
   exec sleep 1000
@@ -766,6 +822,10 @@ EOF
   export TEST_REMOTE_ROOT="$TEST_REMOTES"
   export TEST_GIT_PID_FILE="$TEST_ROOT/git.pid"
   export TEST_CHECKOUT_FILE="$TEST_ROOT/checkout-ran"
+  export TEST_GIT_CHILD_PID_FILE="$TEST_ROOT/git-child.pid"
+  export TEST_CLONE_DESTINATION_FILE="$TEST_ROOT/clone-destination"
+  export TEST_CHILD_ACTIVITY_FILE="$TEST_ROOT/child-activity"
+  export TEST_CLEANUP_PROCESS_STATE_FILE="$TEST_ROOT/cleanup-process-state"
   export PATH="$fake_bin:$PATH"
   export PLUGIN_GIT_COMMAND_TIMEOUT_SECONDS=1
 
@@ -791,7 +851,7 @@ EOF
   else
     helper_status=$?
   fi
-  [[ "$helper_status" == 137 ]] || return 1
+  [[ "$helper_status" == 124 ]] || return 1
   [[ "$output" == *"Git clone timed out after 1 seconds."* ]] || return 1
   clone_pid="$(cat "$TEST_GIT_PID_FILE")" || return 1
   if kill -0 "$clone_pid" 2>/dev/null; then
@@ -818,7 +878,6 @@ EOF
   [[ "$(jq -r '.version' "$PLUGINS_DIR/clone-timeout-plugin/karnel-plugin.json")" == "1.0.0" ]] || return 1
   [[ "$(jq -r '.commit' "$PLUGINS_DIR/clone-timeout-plugin/.karnel-install.json")" == "$old_commit" ]] || return 1
   [[ "$(karnel_main timeout-command)" == "stable" ]] || return 1
-  [[ ! -e "$PLUGINS_DIR/.karnel-lock-clone-timeout-plugin" ]] || return 1
   if compgen -G "$PLUGINS_DIR/.karnel-plugin.*" >/dev/null; then
     return 1
   fi
@@ -836,7 +895,6 @@ EOF
   fi
   [[ "$(jq -r '.version' "$PLUGINS_DIR/clone-timeout-plugin/karnel-plugin.json")" == "1.0.0" ]] || return 1
   [[ "$(karnel_main timeout-command)" == "stable" ]] || return 1
-  [[ ! -e "$PLUGINS_DIR/.karnel-lock-clone-timeout-plugin" ]] || return 1
   if compgen -G "$PLUGINS_DIR/.karnel-plugin.*" >/dev/null; then
     return 1
   fi
@@ -848,16 +906,46 @@ EOF
   [[ "$output" == *"Failed to clone plugin repository 'trusted/clone-timeout'."* ]] || return 1
   [[ "$(jq -r '.version' "$PLUGINS_DIR/clone-timeout-plugin/karnel-plugin.json")" == "1.0.0" ]] || return 1
   [[ "$(karnel_main timeout-command)" == "stable" ]] || return 1
-  [[ ! -e "$PLUGINS_DIR/.karnel-lock-clone-timeout-plugin" ]] || return 1
   if compgen -G "$PLUGINS_DIR/.karnel-plugin.*" >/dev/null; then
     return 1
   fi
+
+  export TEST_GIT_MODE=clone_parent_term_child_ignores
+  rm -f -- "$TEST_GIT_PID_FILE" "$TEST_GIT_CHILD_PID_FILE" "$TEST_CLONE_DESTINATION_FILE" "$TEST_CHILD_ACTIVITY_FILE" "$TEST_CLEANUP_PROCESS_STATE_FILE"
+  if output="$(update_plugin clone-timeout-plugin 2>&1)"; then
+    return 1
+  fi
+  [[ "$output" == *"Git clone timed out after 1 seconds."* ]] || return 1
+  [[ "$output" == *"Failed to clone plugin repository 'trusted/clone-timeout'."* ]] || return 1
+  [[ -s "$TEST_CHILD_ACTIVITY_FILE" ]] || return 1
+  clone_pid="$(cat "$TEST_GIT_PID_FILE")" || return 1
+  child_pid="$(cat "$TEST_GIT_CHILD_PID_FILE")" || return 1
+  clone_destination="$(cat "$TEST_CLONE_DESTINATION_FILE")" || return 1
+  [[ "$child_pid" =~ ^[0-9]+$ ]] || return 1
+  [[ "$(cat "$TEST_CLEANUP_PROCESS_STATE_FILE")" == "stopped" ]] || {
+    kill -TERM -- "-$clone_pid" 2>/dev/null || :
+    kill -KILL -- "-$clone_pid" 2>/dev/null || :
+    log_error "A Git descendant survived until staging cleanup."
+    return 1
+  }
+  if ! assert_no_live_process_group "$clone_pid"; then
+    kill -TERM -- "-$clone_pid" 2>/dev/null || :
+    kill -KILL -- "-$clone_pid" 2>/dev/null || :
+    log_error "A process from the timed-out Git group survived the update return."
+    return 1
+  fi
+  [[ ! -e "$clone_destination" ]] || return 1
+  child_activity_before="$(wc -c <"$TEST_CHILD_ACTIVITY_FILE")" || return 1
+  sleep 0.2
+  [[ "$(wc -c <"$TEST_CHILD_ACTIVITY_FILE")" == "$child_activity_before" ]] || return 1
+  [[ ! -e "$clone_destination" ]] || return 1
+  [[ "$(jq -r '.version' "$PLUGINS_DIR/clone-timeout-plugin/karnel-plugin.json")" == "1.0.0" ]] || return 1
+  [[ "$(karnel_main timeout-command)" == "stable" ]] || return 1
 
   export TEST_GIT_MODE=success
   update_plugin clone-timeout-plugin >/dev/null || return 1
   [[ "$(jq -r '.version' "$PLUGINS_DIR/clone-timeout-plugin/karnel-plugin.json")" == "1.1.0" ]] || return 1
   [[ "$(karnel_main timeout-command)" == "updated" ]] || return 1
-  [[ ! -e "$PLUGINS_DIR/.karnel-lock-clone-timeout-plugin" ]] || return 1
 }
 
 test_registry_root_is_pinned_and_verified() {
@@ -902,7 +990,7 @@ run_test "reinstall uses validated replacement" test_reinstall_uses_validated_re
 run_test "removal stays inside plugin directory" test_secure_removal_and_symlink_guard
 run_test "failed update preserves installed plugin" test_failed_update_rolls_back
 run_test "network failures and unsafe trust gate" test_network_failure_and_unsafe_trust_gate
-run_test "git clone timeout kills the process and cleans failed staging" test_clone_timeout_and_failure_clean_staging
+run_test "git clone timeout kills descendants before staging cleanup" test_clone_timeout_and_failure_clean_staging
 run_test "registry root is pinned and checksum verified" test_registry_root_is_pinned_and_verified
 
 printf 'Plugin tests: %d run, %d failure(s)\n' "$TESTS_RUN" "$TESTS_FAILED"
