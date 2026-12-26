@@ -49,9 +49,9 @@ _plugin_clone_repository() {
     return 1
   }
   if [[ -n "$ref" ]]; then
-    git clone --quiet --depth=1 --branch "$ref" "file://$source" "$destination"
+    _plugin_git_with_timeout clone clone --quiet --depth=1 --branch "$ref" "file://$source" "$destination"
   else
-    git clone --quiet --depth=1 "file://$source" "$destination"
+    _plugin_git_with_timeout clone clone --quiet --depth=1 "file://$source" "$destination"
   fi
 }
 
@@ -692,6 +692,174 @@ test_network_failure_and_unsafe_trust_gate() {
   [[ ! -e "$PLUGINS_DIR/arbitrary-plugin" ]]
 }
 
+test_clone_timeout_and_failure_clean_staging() {
+  local fake_bin="$TEST_ROOT/fake-bin"
+  local no_timeout_bin="$TEST_ROOT/no-timeout-bin"
+  local real_git registry_entry new_commit old_commit output clone_pid helper_status
+
+  reset_state
+  create_plugin_repo trusted clone-timeout clone-timeout-plugin 1.0.0 timeout-command stable 0
+  write_registry "$(registry_entry trusted clone-timeout)"
+  install_plugin clone-timeout-plugin >/dev/null || return 1
+  old_commit="$(jq -r '.commit' "$PLUGINS_DIR/clone-timeout-plugin/.karnel-install.json")" || return 1
+  update_plugin_repo trusted clone-timeout clone-timeout-plugin 1.1.0 timeout-command updated 0
+  registry_entry="$(registry_entry trusted clone-timeout)" || return 1
+  new_commit="$(git -C "$TEST_REMOTES/trusted/clone-timeout" rev-parse HEAD)" || return 1
+  registry_entry="$(jq --arg commit "$new_commit" '. + {commit: $commit}' <<<"$registry_entry")" || return 1
+  write_registry "$registry_entry"
+
+  # Re-source the production helper in this test subshell so the GitHub URL can
+  # be intercepted by the local stub without changing the production call path.
+  source "$KARNEL_PATH/tools/plugins/install.sh"
+  PLUGINS_DIR="$TEST_ROOT/plugins"
+  # shellcheck disable=SC2317 # Called indirectly by update_plugin after sourcing the production helper.
+  _plugin_fetch_registry() {
+    local destination="$1"
+    cp -- "$TEST_REGISTRY" "$destination"
+    _plugin_validate_registry "$destination"
+  }
+
+  mkdir -p "$fake_bin" "$no_timeout_bin"
+  real_git="$(command -v git)"
+  cat >"$fake_bin/git" <<'EOF'
+#!/usr/bin/env bash
+git_operation=""
+for arg in "$@"; do
+  case "$arg" in
+    clone | checkout)
+      git_operation="$arg"
+      break
+      ;;
+  esac
+done
+if [[ "$git_operation" == clone && "${TEST_GIT_MODE:-}" == clone_timeout ]]; then
+  printf '%s\n' "$$" >"$TEST_GIT_PID_FILE"
+  exec sleep 1000
+fi
+if [[ "$git_operation" == clone && "${TEST_GIT_MODE:-}" == clone_ignore_term ]]; then
+  trap '' TERM
+  printf '%s\n' "$$" >"$TEST_GIT_PID_FILE"
+  exec sleep 1000
+fi
+if [[ "$git_operation" == checkout && "${TEST_GIT_MODE:-}" == checkout_timeout ]]; then
+  : >"$TEST_CHECKOUT_FILE"
+  printf '%s\n' "$$" >"$TEST_GIT_PID_FILE"
+  exec sleep 1000
+fi
+if [[ "$git_operation" == clone && "${TEST_GIT_MODE:-}" == clone_failure ]]; then
+  printf '%s\n' 'simulated git clone failure' >&2
+  exit 42
+fi
+if [[ "$git_operation" == checkout ]]; then
+  : >"$TEST_CHECKOUT_FILE"
+fi
+args=("$@")
+for index in "${!args[@]}"; do
+  if [[ "${args[$index]}" == "https://github.com/trusted/clone-timeout.git" ]]; then
+    args[$index]="file://$TEST_REMOTE_ROOT/trusted/clone-timeout"
+  fi
+done
+exec "$TEST_REAL_GIT" "${args[@]}"
+EOF
+  chmod +x "$fake_bin/git"
+  export TEST_REAL_GIT="$real_git"
+  export TEST_REMOTE_ROOT="$TEST_REMOTES"
+  export TEST_GIT_PID_FILE="$TEST_ROOT/git.pid"
+  export TEST_CHECKOUT_FILE="$TEST_ROOT/checkout-ran"
+  export PATH="$fake_bin:$PATH"
+  export PLUGIN_GIT_COMMAND_TIMEOUT_SECONDS=1
+
+  export TEST_GIT_MODE=clone_timeout
+  if output="$(_plugin_git_with_timeout clone clone https://github.com/trusted/clone-timeout.git "$TEST_ROOT/direct-clone" 2>&1)"; then
+    return 1
+  else
+    helper_status=$?
+  fi
+  [[ "$helper_status" == 124 ]] || return 1
+  [[ "$output" == *"Git clone timed out after 1 seconds."* ]] || return 1
+  clone_pid="$(cat "$TEST_GIT_PID_FILE")" || return 1
+  if kill -0 "$clone_pid" 2>/dev/null; then
+    log_error "Timed-out git clone process was not reaped."
+    return 1
+  fi
+
+  export TEST_GIT_MODE=clone_ignore_term
+  export PLUGIN_GIT_KILL_AFTER_SECONDS=0.2s
+  rm -f -- "$TEST_GIT_PID_FILE"
+  if output="$(_plugin_git_with_timeout clone clone https://github.com/trusted/clone-timeout.git "$TEST_ROOT/ignored-term-clone" 2>&1)"; then
+    return 1
+  else
+    helper_status=$?
+  fi
+  [[ "$helper_status" == 137 ]] || return 1
+  [[ "$output" == *"Git clone timed out after 1 seconds."* ]] || return 1
+  clone_pid="$(cat "$TEST_GIT_PID_FILE")" || return 1
+  if kill -0 "$clone_pid" 2>/dev/null; then
+    log_error "SIGTERM-ignoring git clone process was not killed and reaped."
+    return 1
+  fi
+
+  ln -s "$fake_bin/git" "$no_timeout_bin/git"
+  if output="$(PATH="$no_timeout_bin" _plugin_git_with_timeout clone clone "$TEST_ROOT/no-timeout-clone" 2>&1)"; then
+    return 1
+  fi
+  [[ "$output" == *"Plugin manager requires 'timeout'."* ]] || return 1
+  [[ "$output" == *"Install it with: pkg install coreutils"* ]] || return 1
+
+  export TEST_GIT_MODE=clone_timeout
+  export PLUGIN_GIT_KILL_AFTER_SECONDS=5
+  rm -f -- "$TEST_GIT_PID_FILE" "$TEST_CHECKOUT_FILE"
+  if output="$(update_plugin clone-timeout-plugin 2>&1)"; then
+    return 1
+  fi
+  [[ "$output" == *"Git clone timed out after 1 seconds."* ]] || return 1
+  [[ "$output" == *"Failed to clone plugin repository 'trusted/clone-timeout'."* ]] || return 1
+  [[ ! -e "$TEST_CHECKOUT_FILE" ]] || return 1
+  [[ "$(jq -r '.version' "$PLUGINS_DIR/clone-timeout-plugin/karnel-plugin.json")" == "1.0.0" ]] || return 1
+  [[ "$(jq -r '.commit' "$PLUGINS_DIR/clone-timeout-plugin/.karnel-install.json")" == "$old_commit" ]] || return 1
+  [[ "$(karnel_main timeout-command)" == "stable" ]] || return 1
+  [[ ! -e "$PLUGINS_DIR/.karnel-lock-clone-timeout-plugin" ]] || return 1
+  if compgen -G "$PLUGINS_DIR/.karnel-plugin.*" >/dev/null; then
+    return 1
+  fi
+
+  export TEST_GIT_MODE=checkout_timeout
+  rm -f -- "$TEST_GIT_PID_FILE" "$TEST_CHECKOUT_FILE"
+  if output="$(update_plugin clone-timeout-plugin 2>&1)"; then
+    return 1
+  fi
+  [[ "$output" == *"Git checkout timed out after 1 seconds."* ]] || return 1
+  clone_pid="$(cat "$TEST_GIT_PID_FILE")" || return 1
+  if kill -0 "$clone_pid" 2>/dev/null; then
+    log_error "Timed-out git checkout process was not reaped."
+    return 1
+  fi
+  [[ "$(jq -r '.version' "$PLUGINS_DIR/clone-timeout-plugin/karnel-plugin.json")" == "1.0.0" ]] || return 1
+  [[ "$(karnel_main timeout-command)" == "stable" ]] || return 1
+  [[ ! -e "$PLUGINS_DIR/.karnel-lock-clone-timeout-plugin" ]] || return 1
+  if compgen -G "$PLUGINS_DIR/.karnel-plugin.*" >/dev/null; then
+    return 1
+  fi
+
+  export TEST_GIT_MODE=clone_failure
+  if output="$(update_plugin clone-timeout-plugin 2>&1)"; then
+    return 1
+  fi
+  [[ "$output" == *"Failed to clone plugin repository 'trusted/clone-timeout'."* ]] || return 1
+  [[ "$(jq -r '.version' "$PLUGINS_DIR/clone-timeout-plugin/karnel-plugin.json")" == "1.0.0" ]] || return 1
+  [[ "$(karnel_main timeout-command)" == "stable" ]] || return 1
+  [[ ! -e "$PLUGINS_DIR/.karnel-lock-clone-timeout-plugin" ]] || return 1
+  if compgen -G "$PLUGINS_DIR/.karnel-plugin.*" >/dev/null; then
+    return 1
+  fi
+
+  export TEST_GIT_MODE=success
+  update_plugin clone-timeout-plugin >/dev/null || return 1
+  [[ "$(jq -r '.version' "$PLUGINS_DIR/clone-timeout-plugin/karnel-plugin.json")" == "1.1.0" ]] || return 1
+  [[ "$(karnel_main timeout-command)" == "updated" ]] || return 1
+  [[ ! -e "$PLUGINS_DIR/.karnel-lock-clone-timeout-plugin" ]] || return 1
+}
+
 test_registry_root_is_pinned_and_verified() {
   local original_checksum="$PLUGIN_REGISTRY_SHA256"
   local checksum
@@ -734,6 +902,7 @@ run_test "reinstall uses validated replacement" test_reinstall_uses_validated_re
 run_test "removal stays inside plugin directory" test_secure_removal_and_symlink_guard
 run_test "failed update preserves installed plugin" test_failed_update_rolls_back
 run_test "network failures and unsafe trust gate" test_network_failure_and_unsafe_trust_gate
+run_test "git clone timeout kills the process and cleans failed staging" test_clone_timeout_and_failure_clean_staging
 run_test "registry root is pinned and checksum verified" test_registry_root_is_pinned_and_verified
 
 printf 'Plugin tests: %d run, %d failure(s)\n' "$TESTS_RUN" "$TESTS_FAILED"

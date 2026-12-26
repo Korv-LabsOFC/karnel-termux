@@ -14,6 +14,8 @@ _plugin_require_command() {
     log_error "Plugin manager requires '$command_name'."
     if [[ "$command_name" == "jq" ]]; then
       log_info "Install it with: pkg install jq"
+    elif [[ "$command_name" == "timeout" ]]; then
+      log_info "Install it with: pkg install coreutils"
     fi
     return 1
   fi
@@ -881,6 +883,27 @@ _plugin_cleanup_temp_file() {
   rm -f -- "$file"
 }
 
+PLUGIN_GIT_COMMAND_TIMEOUT_SECONDS=120
+PLUGIN_GIT_KILL_AFTER_SECONDS=5
+
+_plugin_git_with_timeout() {
+  local operation="$1"
+  local status
+  shift
+
+  _plugin_require_command git || return 1
+  _plugin_require_command timeout || return 1
+  if timeout -k "$PLUGIN_GIT_KILL_AFTER_SECONDS" "$PLUGIN_GIT_COMMAND_TIMEOUT_SECONDS" git "$@"; then
+    return 0
+  else
+    status=$?
+  fi
+  if [[ "$status" == 124 || "$status" == 137 ]]; then
+    log_error "Git $operation timed out after ${PLUGIN_GIT_COMMAND_TIMEOUT_SECONDS} seconds."
+  fi
+  return "$status"
+}
+
 _plugin_clone_repository() {
   local repo="$1"
   local ref="$2"
@@ -888,15 +911,13 @@ _plugin_clone_repository() {
   local commit="$4"
   local source_url="https://github.com/$repo.git"
 
-  _plugin_require_command git || return 1
-
   if [[ -n "$commit" ]]; then
-    git clone "$source_url" "$destination" || return 1
-    git -C "$destination" checkout "$commit" --detach || return 1
+    _plugin_git_with_timeout clone clone "$source_url" "$destination" || return 1
+    _plugin_git_with_timeout checkout -C "$destination" checkout "$commit" --detach || return 1
   elif [[ -n "$ref" ]]; then
-    git clone --depth=1 --branch "$ref" "$source_url" "$destination"
+    _plugin_git_with_timeout clone clone --depth=1 --branch "$ref" "$source_url" "$destination"
   else
-    git clone --depth=1 "$source_url" "$destination"
+    _plugin_git_with_timeout clone clone --depth=1 "$source_url" "$destination"
   fi
 }
 
