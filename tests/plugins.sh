@@ -948,6 +948,155 @@ EOF
   [[ "$(karnel_main timeout-command)" == "updated" ]] || return 1
 }
 
+test_git_sigint_stops_group_before_staging_cleanup() {
+  local fake_bin="$TEST_ROOT/sigint-bin"
+  local real_timeout attempt timeout_pid timeout_pgid git_pid git_pgid child_pid
+  local test_pid test_pgid timeout_stat git_stat proc_rest child_activity_before helper_status
+
+  reset_state
+  real_timeout="$(command -v timeout)" || return 1
+  mkdir -p "$fake_bin" || return 1
+  TEST_SIGINT_TIMEOUT_PID_FILE="$TEST_ROOT/sigint-timeout.pid"
+  TEST_SIGINT_GIT_PID_FILE="$TEST_ROOT/sigint-git.pid"
+  TEST_SIGINT_GIT_CHILD_PID_FILE="$TEST_ROOT/sigint-git-child.pid"
+  TEST_SIGINT_ACTIVITY_FILE="$TEST_ROOT/sigint-child-activity"
+  TEST_SIGINT_STAGING_DIR="$PLUGINS_DIR/.karnel-plugin.sigint-test"
+  TEST_SIGINT_STAGING_PATH="$TEST_SIGINT_STAGING_DIR/repository"
+  TEST_SIGINT_STATUS_FILE="$TEST_ROOT/sigint-helper-status"
+  TEST_SIGINT_OUTPUT_FILE="$TEST_ROOT/sigint-helper-output"
+  TEST_SIGINT_REAL_TIMEOUT="$real_timeout"
+  TEST_SIGINT_TIMEOUT_PID=""
+  TEST_SIGINT_TIMEOUT_PGID=""
+  TEST_SIGINT_GIT_PGID=""
+  TEST_SIGINT_DRIVER_PID=""
+  export TEST_SIGINT_TIMEOUT_PID_FILE TEST_SIGINT_GIT_PID_FILE TEST_SIGINT_GIT_CHILD_PID_FILE
+  export TEST_SIGINT_ACTIVITY_FILE TEST_SIGINT_STAGING_PATH TEST_SIGINT_STATUS_FILE
+  export TEST_SIGINT_REAL_TIMEOUT
+  export PLUGIN_GIT_COMMAND_TIMEOUT_SECONDS=30
+  export PLUGIN_GIT_KILL_AFTER_SECONDS=1
+  export PATH="$fake_bin:$PATH"
+
+  # shellcheck disable=SC2317 # Invoked by the EXIT trap in this isolated test.
+  sigint_test_cleanup() {
+    if [[ "${TEST_SIGINT_TIMEOUT_PGID:-}" =~ ^[0-9]+$ ]]; then
+      kill -KILL -- "-$TEST_SIGINT_TIMEOUT_PGID" 2>/dev/null || :
+    elif [[ "${TEST_SIGINT_TIMEOUT_PID:-}" =~ ^[0-9]+$ ]]; then
+      kill -KILL "$TEST_SIGINT_TIMEOUT_PID" 2>/dev/null || :
+    fi
+    if [[ "${TEST_SIGINT_GIT_PGID:-}" =~ ^[0-9]+$ ]]; then
+      kill -KILL -- "-$TEST_SIGINT_GIT_PGID" 2>/dev/null || :
+    fi
+    if [[ "${TEST_SIGINT_DRIVER_PID:-}" =~ ^[0-9]+$ ]]; then
+      wait "$TEST_SIGINT_DRIVER_PID" 2>/dev/null || :
+    fi
+  }
+  trap sigint_test_cleanup EXIT
+
+  cat >"$fake_bin/timeout" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$$" >"$TEST_SIGINT_TIMEOUT_PID_FILE"
+exec "$TEST_SIGINT_REAL_TIMEOUT" "$@"
+EOF
+  cat >"$fake_bin/git" <<'EOF'
+#!/usr/bin/env bash
+clone_destination="${@: -1}"
+printf '%s\n' "$$" >"$TEST_SIGINT_GIT_PID_FILE"
+(
+  trap '' INT
+  while :; do
+    mkdir -p -- "$clone_destination" || exit 1
+    printf '%s\n' 'late child write' >>"$clone_destination/.child-writes"
+    printf x >>"$TEST_SIGINT_ACTIVITY_FILE"
+    sleep 0.05
+  done
+) &
+child_pid="$!"
+printf '%s\n' "$child_pid" >"$TEST_SIGINT_GIT_CHILD_PID_FILE"
+trap 'exit 130' INT
+wait "$child_pid"
+EOF
+  chmod +x "$fake_bin/timeout" "$fake_bin/git" || return 1
+
+  (
+    if _plugin_git_with_timeout clone clone https://example.invalid/sigint.git "$TEST_SIGINT_STAGING_PATH"; then
+      helper_status=0
+    else
+      helper_status=$?
+    fi
+    printf '%s\n' "$helper_status" >"$TEST_SIGINT_STATUS_FILE"
+  ) >"$TEST_SIGINT_OUTPUT_FILE" 2>&1 &
+  TEST_SIGINT_DRIVER_PID="$!"
+
+  for ((attempt = 0; attempt < 100; attempt++)); do
+    if [[ -s "$TEST_SIGINT_TIMEOUT_PID_FILE" && -s "$TEST_SIGINT_GIT_PID_FILE" && -s "$TEST_SIGINT_GIT_CHILD_PID_FILE" && -s "$TEST_SIGINT_ACTIVITY_FILE" ]]; then
+      break
+    fi
+    if ! kill -0 "$TEST_SIGINT_DRIVER_PID" 2>/dev/null; then
+      log_error "SIGINT fixture exited before its Git child became active."
+      return 1
+    fi
+    sleep 0.05
+  done
+  [[ -s "$TEST_SIGINT_TIMEOUT_PID_FILE" && -s "$TEST_SIGINT_GIT_PID_FILE" && -s "$TEST_SIGINT_GIT_CHILD_PID_FILE" && -s "$TEST_SIGINT_ACTIVITY_FILE" ]] || return 1
+  timeout_pid="$(cat "$TEST_SIGINT_TIMEOUT_PID_FILE")" || return 1
+  git_pid="$(cat "$TEST_SIGINT_GIT_PID_FILE")" || return 1
+  child_pid="$(cat "$TEST_SIGINT_GIT_CHILD_PID_FILE")" || return 1
+  [[ "$timeout_pid" =~ ^[0-9]+$ && "$git_pid" =~ ^[0-9]+$ && "$child_pid" =~ ^[0-9]+$ ]] || return 1
+  TEST_SIGINT_TIMEOUT_PID="$timeout_pid"
+  TEST_SIGINT_GIT_PGID="$git_pid"
+
+  for ((attempt = 0; attempt < 100; attempt++)); do
+    if IFS= read -r timeout_stat <"/proc/$timeout_pid/stat"; then
+      proc_rest="${timeout_stat##*) }"
+      read -r _ _ timeout_pgid _ <<<"$proc_rest"
+      [[ "$timeout_pgid" == "$timeout_pid" ]] && break
+    fi
+    sleep 0.02
+  done
+  test_pid="$BASHPID"
+  IFS= read -r timeout_stat <"/proc/$timeout_pid/stat" || return 1
+  proc_rest="${timeout_stat##*) }"
+  read -r _ _ timeout_pgid _ <<<"$proc_rest"
+  IFS= read -r git_stat <"/proc/$git_pid/stat" || return 1
+  proc_rest="${git_stat##*) }"
+  read -r _ _ git_pgid _ <<<"$proc_rest"
+  IFS= read -r timeout_stat <"/proc/$test_pid/stat" || return 1
+  proc_rest="${timeout_stat##*) }"
+  read -r _ _ test_pgid _ <<<"$proc_rest"
+  [[ "$timeout_pgid" == "$timeout_pid" && "$git_pgid" == "$git_pid" && "$timeout_pgid" != "$test_pgid" ]] || {
+    log_error "SIGINT test could not isolate the timeout foreground group."
+    return 1
+  }
+  TEST_SIGINT_TIMEOUT_PGID="$timeout_pgid"
+
+  # INT the timeout foreground group, before the 30-second timeout; Git runs in its own group.
+  kill -INT -- "-$timeout_pgid" || return 1
+  wait "$TEST_SIGINT_DRIVER_PID" || return 1
+  TEST_SIGINT_DRIVER_PID=""
+  helper_status="$(cat "$TEST_SIGINT_STATUS_FILE")" || return 1
+  [[ "$helper_status" == 130 ]] || {
+    log_error "SIGINT cleanup returned $helper_status instead of 130."
+    return 1
+  }
+
+  # Bash wait reaps only Git's direct child; this group check proves no live
+  # process remains before removing the staging path.
+  if ! assert_no_live_process_group "$git_pgid"; then
+    log_error "A live process remained in the Git group before staging cleanup."
+    return 1
+  fi
+  [[ -d "$TEST_SIGINT_STAGING_PATH" ]] || return 1
+  child_activity_before="$(wc -c <"$TEST_SIGINT_ACTIVITY_FILE")" || return 1
+  rm -rf -- "$TEST_SIGINT_STAGING_DIR" || return 1
+  sleep 0.2
+  [[ "$(wc -c <"$TEST_SIGINT_ACTIVITY_FILE")" == "$child_activity_before" ]] || return 1
+  [[ ! -e "$TEST_SIGINT_STAGING_DIR" ]] || return 1
+  assert_no_live_process_group "$git_pgid" || return 1
+  TEST_SIGINT_TIMEOUT_PID=""
+  TEST_SIGINT_TIMEOUT_PGID=""
+  TEST_SIGINT_GIT_PGID=""
+}
+
 test_registry_root_is_pinned_and_verified() {
   local original_checksum="$PLUGIN_REGISTRY_SHA256"
   local checksum
@@ -991,6 +1140,7 @@ run_test "removal stays inside plugin directory" test_secure_removal_and_symlink
 run_test "failed update preserves installed plugin" test_failed_update_rolls_back
 run_test "network failures and unsafe trust gate" test_network_failure_and_unsafe_trust_gate
 run_test "git clone timeout kills descendants before staging cleanup" test_clone_timeout_and_failure_clean_staging
+run_test "SIGINT before timeout kills descendants before staging cleanup" test_git_sigint_stops_group_before_staging_cleanup
 run_test "registry root is pinned and checksum verified" test_registry_root_is_pinned_and_verified
 
 printf 'Plugin tests: %d run, %d failure(s)\n' "$TESTS_RUN" "$TESTS_FAILED"

@@ -895,20 +895,24 @@ _plugin_git_with_timeout() {
   _plugin_require_command timeout || return 1
   # Run Git in its own process group. GNU timeout can return after the direct
   # Git process handles TERM even when one of Git's descendants ignores it.
-  # Keep this supervisor alive to kill and reap the whole Git group first.
+  # Stop the whole Git group before returning; wait below reaps only Git's direct child.
   # shellcheck disable=SC2016 # The inner Bash, not this shell, expands the runner variables.
   runner='
     set -m
     "$@" &
     git_pid=$!
     cleanup_git_group() {
-      trap - TERM
-      kill -TERM -- "-$git_pid" 2>/dev/null || :
+      local signal="$1" exit_status="$2"
+      trap "" HUP INT QUIT TERM
+      kill -"$signal" -- "-$git_pid" 2>/dev/null || :
       kill -KILL -- "-$git_pid" 2>/dev/null || :
       wait "$git_pid" 2>/dev/null || :
-      exit 124
+      exit "$exit_status"
     }
-    trap cleanup_git_group TERM
+    trap "cleanup_git_group TERM 124" TERM
+    trap "cleanup_git_group HUP 129" HUP
+    trap "cleanup_git_group INT 130" INT
+    trap "cleanup_git_group QUIT 131" QUIT
     wait "$git_pid" 2>/dev/null
   '
   if timeout -k "$PLUGIN_GIT_KILL_AFTER_SECONDS" "$PLUGIN_GIT_COMMAND_TIMEOUT_SECONDS" bash -c "$runner" _ git "$@"; then
