@@ -1018,6 +1018,11 @@ source "$KARNEL_PATH/utils/env.sh"
 source "$KARNEL_PATH/utils/colors.sh"
 source "$KARNEL_PATH/utils/log.sh"
 source "$KARNEL_PATH/tools/plugins/install.sh"
+# install.sh supplies the production default; keep this PTY fixture bounded.
+PLUGIN_GIT_COMMAND_TIMEOUT_SECONDS=30
+old_int_handler_invoked=0
+trap 'old_int_handler_invoked=1' INT
+expected_int_trap="$(trap -p INT)"
 printf '%s\n' "$$" >"$TEST_SIGINT_DRIVER_PID_FILE"
 mkdir -p "$TEST_SIGINT_STAGING_DIR"
 
@@ -1025,6 +1030,9 @@ set +e
 _plugin_git_with_timeout clone clone https://example.invalid/sigint.git "$TEST_SIGINT_STAGING_PATH"
 helper_status=$?
 set -e
+restored_int_trap="$(trap -p INT)"
+[[ "$restored_int_trap" == "$expected_int_trap" && "$old_int_handler_invoked" == 0 ]]
+trap - INT
 printf '%s\n' "$helper_status" >"$TEST_SIGINT_STATUS_FILE"
 
 git_pid="$(cat "$TEST_SIGINT_GIT_PID_FILE")"
@@ -1169,11 +1177,14 @@ try:
         drain(0.05)
         try:
             driver_pid = read_pid("TEST_SIGINT_DRIVER_PID_FILE")
+            worker_pid = read_pid("TEST_SIGINT_WORKER_PID_FILE")
             timeout_pid = read_pid("TEST_SIGINT_TIMEOUT_PID_FILE")
             git_pid = read_pid("TEST_SIGINT_GIT_PID_FILE")
             child_pid = read_pid("TEST_SIGINT_GIT_CHILD_PID_FILE")
             foreground_pgid = os.tcgetpgrp(master_fd)
+            controller_pgid = proc_pgid(controller_pid)
             driver_pgid = proc_pgid(driver_pid)
+            worker_pgid = proc_pgid(worker_pid)
             timeout_pgid = proc_pgid(timeout_pid)
             git_pgid = proc_pgid(git_pid)
             child_pgid = proc_pgid(child_pid)
@@ -1184,15 +1195,19 @@ try:
             if activity_started:
                 groups_match = (
                     driver_pgid == foreground_pgid
-                    and timeout_pgid == foreground_pgid
-                    and runner_pgid == foreground_pgid
+                    and worker_pgid == foreground_pgid
+                    and controller_pgid not in (foreground_pgid, timeout_pgid, git_pgid)
+                    and timeout_pgid == timeout_pid
+                    and timeout_pgid != foreground_pgid
+                    and runner_pgid == timeout_pgid
                     and git_pgid == child_pgid
-                    and git_pgid != foreground_pgid
+                    and git_pgid not in (foreground_pgid, timeout_pgid)
                 )
                 if not groups_match:
                     raise RuntimeError(
                         "PTY process groups are not isolated as expected: "
-                        f"foreground={foreground_pgid}, driver={driver_pgid}, "
+                        f"foreground={foreground_pgid}, controller={controller_pgid}, "
+                        f"driver={driver_pgid}, worker={worker_pgid}, "
                         f"timeout={timeout_pgid}, runner={runner_pgid}, "
                         f"git={git_pgid}, git_child={child_pgid}"
                     )
@@ -1204,7 +1219,7 @@ try:
     if not ready:
         raise RuntimeError("PTY fixture did not reach a verified foreground/Git-group state")
 
-    # Writing VINTR to the PTY invokes terminal ISIG for its real foreground group.
+    # VINTR targets the foreground driver; its trap relays SIGINT to timeout's group.
     os.write(master_fd, b"\x03")
     result_path = os.environ["TEST_SIGINT_RESULT_FILE"]
     deadline = time.monotonic() + 15

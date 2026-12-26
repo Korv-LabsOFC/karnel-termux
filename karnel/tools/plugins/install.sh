@@ -890,7 +890,8 @@ PLUGIN_GIT_SUPERVISOR_KILL_AFTER_SECONDS=5
 
 _plugin_git_with_timeout() {
   local operation="$1"
-  local status runner
+  local status runner timeout_pid="" pending_signal="" signal_status=0
+  local previous_int_trap previous_hup_trap previous_quit_trap previous_term_trap wait_status
   shift
 
   _plugin_require_command git || return 1
@@ -918,14 +919,52 @@ _plugin_git_with_timeout() {
     trap "cleanup_git_group QUIT 131" QUIT
     wait "$git_pid" 2>/dev/null
   '
-  # Keep timeout and its runner in the caller's foreground group so terminal
-  # Ctrl-C reaches the runner, which stops Git's separate process group.
-  if timeout --foreground -k "$PLUGIN_GIT_SUPERVISOR_KILL_AFTER_SECONDS" "$PLUGIN_GIT_COMMAND_TIMEOUT_SECONDS" bash -c "$runner" _ git "$@"; then
-    return 0
+  # Run timeout without --foreground so it and its runner use a separate group.
+  # This shell stays in the terminal group and relays signals while it waits for
+  # Git cleanup, keeping staging removal in the caller after a real Ctrl-C.
+  previous_int_trap="$(trap -p INT)"
+  previous_hup_trap="$(trap -p HUP)"
+  previous_quit_trap="$(trap -p QUIT)"
+  previous_term_trap="$(trap -p TERM)"
+  trap 'signal_status=130; pending_signal=INT; if [[ -n "$timeout_pid" ]]; then kill -INT -- "-$timeout_pid" 2>/dev/null || :; pending_signal=""; fi' INT
+  trap 'signal_status=129; pending_signal=HUP; if [[ -n "$timeout_pid" ]]; then kill -HUP -- "-$timeout_pid" 2>/dev/null || :; pending_signal=""; fi' HUP
+  trap 'signal_status=131; pending_signal=QUIT; if [[ -n "$timeout_pid" ]]; then kill -QUIT -- "-$timeout_pid" 2>/dev/null || :; pending_signal=""; fi' QUIT
+  trap 'signal_status=124; pending_signal=TERM; if [[ -n "$timeout_pid" ]]; then kill -TERM -- "-$timeout_pid" 2>/dev/null || :; pending_signal=""; fi' TERM
+  timeout -k "$PLUGIN_GIT_SUPERVISOR_KILL_AFTER_SECONDS" "$PLUGIN_GIT_COMMAND_TIMEOUT_SECONDS" bash -c "$runner" _ git "$@" &
+  timeout_pid=$!
+  if [[ -n "$pending_signal" ]]; then
+    kill -"$pending_signal" -- "-$timeout_pid" 2>/dev/null || :
+    pending_signal=""
+  fi
+  if wait "$timeout_pid"; then
+    status=0
   else
     status=$?
   fi
-  if [[ "$status" == 124 || "$status" == 137 ]]; then
+  if [[ "$signal_status" != 0 ]]; then
+    # The first wait can return as soon as its trap handles VINTR; ignore more
+    # caller signals while re-waiting so the runner can finish group cleanup.
+    trap '' INT HUP QUIT TERM
+    if wait "$timeout_pid" 2>/dev/null; then
+      :
+    else
+      wait_status=$?
+      if [[ "$wait_status" != 127 ]]; then
+        status="$wait_status"
+      fi
+    fi
+    status="$signal_status"
+  fi
+  timeout_pid=""
+  trap - INT HUP QUIT TERM
+  if [[ -n "$previous_int_trap" ]]; then eval "$previous_int_trap"; fi
+  if [[ -n "$previous_hup_trap" ]]; then eval "$previous_hup_trap"; fi
+  if [[ -n "$previous_quit_trap" ]]; then eval "$previous_quit_trap"; fi
+  if [[ -n "$previous_term_trap" ]]; then eval "$previous_term_trap"; fi
+  if [[ "$signal_status" != 0 ]]; then
+    status="$signal_status"
+  fi
+  if [[ "$signal_status" == 0 && ( "$status" == 124 || "$status" == 137 ) ]]; then
     log_error "Git $operation timed out after ${PLUGIN_GIT_COMMAND_TIMEOUT_SECONDS} seconds."
   fi
   return "$status"
