@@ -14,6 +14,8 @@ _plugin_require_command() {
     log_error "Plugin manager requires '$command_name'."
     if [[ "$command_name" == "jq" ]]; then
       log_info "Install it with: pkg install jq"
+    elif [[ "$command_name" == "timeout" ]]; then
+      log_info "Install it with: pkg install coreutils"
     fi
     return 1
   fi
@@ -881,6 +883,178 @@ _plugin_cleanup_temp_file() {
   rm -f -- "$file"
 }
 
+PLUGIN_GIT_COMMAND_TIMEOUT_SECONDS=120
+# GNU timeout's -k fallback is for its runner command, not a Git grace period.
+# The handler forwards a signal, then KILLs Git's separate process group immediately.
+PLUGIN_GIT_SUPERVISOR_KILL_AFTER_SECONDS=5
+
+_plugin_process_is_live() {
+  local pid="$1" stat_line state
+
+  [[ "$pid" =~ ^[0-9]+$ && -r "/proc/$pid/stat" ]] || return 1
+  IFS= read -r stat_line <"/proc/$pid/stat" || return 1
+  stat_line="${stat_line##*) }"
+  state="${stat_line%% *}"
+  [[ "$state" != Z && "$state" != X ]]
+}
+
+_plugin_process_group_has_live_members() {
+  local pgid="$1" proc_stat stat_line proc_rest state process_group
+
+  for proc_stat in /proc/[0-9]*/stat; do
+    [[ -r "$proc_stat" ]] || continue
+    IFS= read -r stat_line <"$proc_stat" || continue
+    proc_rest="${stat_line##*) }"
+    read -r state _ process_group _ <<<"$proc_rest"
+    if [[ "$process_group" == "$pgid" && "$state" != Z && "$state" != X ]]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+_plugin_git_with_timeout() {
+  local operation="$1" status runner timeout_pid="" runner_pid="" runner_pid_file="" git_pid_file="" git_pid=""
+  local pending_signal="" signal_status=0
+  local previous_int_trap previous_hup_trap previous_quit_trap previous_term_trap wait_status
+  shift
+
+  _plugin_require_command git || return 1
+  _plugin_require_command timeout || return 1
+  runner_pid_file="$(mktemp "${TMPDIR:-/tmp}/karnel-plugin-runner.XXXXXX")" || return 1
+  git_pid_file="$(mktemp "${TMPDIR:-/tmp}/karnel-plugin-git.XXXXXX")" || {
+    rm -f -- "$runner_pid_file"
+    return 1
+  }
+  # Run Git in its own process group so the runner can stop descendants even
+  # when Git handles TERM and exits while a child ignores it. The wait below
+  # reaps only Git's direct child.
+  # shellcheck disable=SC2016 # The inner Bash, not this shell, expands the runner variables.
+  runner='
+    printf "%s\n" "$$" >"$PLUGIN_GIT_RUNNER_PID_FILE"
+    set -m
+    git_pid=""
+    pending_signal=""
+    pending_exit_status=0
+    cleanup_git_group() {
+      local signal="$1" exit_status="$2"
+      trap "" HUP INT QUIT TERM
+      if [[ -n "$git_pid" ]]; then
+        kill -"$signal" -- "-$git_pid" 2>/dev/null || :
+        # No grace interval for Git-group members that remain after signal forwarding.
+        kill -KILL -- "-$git_pid" 2>/dev/null || :
+        wait "$git_pid" 2>/dev/null || :
+      fi
+      exit "$exit_status"
+    }
+    record_or_cleanup_git_group() {
+      local signal="$1" exit_status="$2"
+      if [[ -z "$git_pid" ]]; then
+        if [[ -z "$pending_signal" ]]; then
+          pending_signal="$signal"
+          pending_exit_status="$exit_status"
+        fi
+        return
+      fi
+      cleanup_git_group "$signal" "$exit_status"
+    }
+    trap "record_or_cleanup_git_group TERM 124" TERM
+    trap "record_or_cleanup_git_group HUP 129" HUP
+    trap "record_or_cleanup_git_group INT 130" INT
+    trap "record_or_cleanup_git_group QUIT 131" QUIT
+    "$@" &
+    git_pid=$!
+    printf "%s\n" "$git_pid" >"$PLUGIN_GIT_PID_FILE"
+    if [[ -n "$pending_signal" ]]; then
+      cleanup_git_group "$pending_signal" "$pending_exit_status"
+    fi
+    wait "$git_pid" 2>/dev/null
+  '
+  # Run timeout without --foreground so it and its runner use a separate group.
+  # This shell stays in the terminal group and relays signals to the runner PID.
+  # GNU timeout then waits for runner cleanup before the helper can return.
+  previous_int_trap="$(trap -p INT)"
+  previous_hup_trap="$(trap -p HUP)"
+  previous_quit_trap="$(trap -p QUIT)"
+  previous_term_trap="$(trap -p TERM)"
+  _plugin_forward_runner_signal() {
+    local signal="$1"
+    if [[ -z "$runner_pid" && -s "$runner_pid_file" ]]; then
+      IFS= read -r runner_pid <"$runner_pid_file" || runner_pid=""
+    fi
+    if [[ "$runner_pid" =~ ^[0-9]+$ ]]; then
+      kill -"$signal" "$runner_pid" 2>/dev/null || :
+      pending_signal=""
+    fi
+    return 0
+  }
+  trap 'signal_status=130; pending_signal=INT; _plugin_forward_runner_signal INT' INT
+  trap 'signal_status=129; pending_signal=HUP; _plugin_forward_runner_signal HUP' HUP
+  trap 'signal_status=131; pending_signal=QUIT; _plugin_forward_runner_signal QUIT' QUIT
+  trap 'signal_status=124; pending_signal=TERM; _plugin_forward_runner_signal TERM' TERM
+  PLUGIN_GIT_RUNNER_PID_FILE="$runner_pid_file" PLUGIN_GIT_PID_FILE="$git_pid_file" \
+    timeout -k "$PLUGIN_GIT_SUPERVISOR_KILL_AFTER_SECONDS" "$PLUGIN_GIT_COMMAND_TIMEOUT_SECONDS" \
+      bash -c "$runner" _ git "$@" &
+  timeout_pid=$!
+  if [[ -n "$pending_signal" ]]; then
+    while [[ -n "$pending_signal" ]]; do
+      _plugin_forward_runner_signal "$pending_signal"
+      [[ -z "$pending_signal" ]] && break
+      _plugin_process_is_live "$timeout_pid" || break
+      sleep 0.02
+    done
+  fi
+  if wait "$timeout_pid"; then
+    status=0
+  else
+    status=$?
+  fi
+  if [[ "$signal_status" != 0 ]]; then
+    # Ignore more caller signals while waiting for the runner's cleanup.
+    trap '' INT HUP QUIT TERM
+    while [[ -n "$pending_signal" ]]; do
+      _plugin_forward_runner_signal "$pending_signal"
+      [[ -z "$pending_signal" ]] && break
+      _plugin_process_is_live "$timeout_pid" || break
+      sleep 0.02
+    done
+    pending_signal=""
+    if wait "$timeout_pid" 2>/dev/null; then
+      :
+    else
+      wait_status=$?
+      if [[ "$wait_status" != 127 ]]; then
+        status="$wait_status"
+      fi
+    fi
+    status="$signal_status"
+  fi
+  timeout_pid=""
+  if [[ -s "$git_pid_file" ]]; then
+    IFS= read -r git_pid <"$git_pid_file" || git_pid=""
+    if [[ "$git_pid" =~ ^[0-9]+$ ]]; then
+      # Confirm no live process remains in the Git group before staging can be cleaned.
+      while _plugin_process_group_has_live_members "$git_pid"; do
+        kill -KILL -- "-$git_pid" 2>/dev/null || :
+        sleep 0.02
+      done
+    fi
+  fi
+  rm -f -- "$runner_pid_file" "$git_pid_file"
+  trap - INT HUP QUIT TERM
+  if [[ -n "$previous_int_trap" ]]; then eval "$previous_int_trap"; fi
+  if [[ -n "$previous_hup_trap" ]]; then eval "$previous_hup_trap"; fi
+  if [[ -n "$previous_quit_trap" ]]; then eval "$previous_quit_trap"; fi
+  if [[ -n "$previous_term_trap" ]]; then eval "$previous_term_trap"; fi
+  if [[ "$signal_status" != 0 ]]; then
+    status="$signal_status"
+  fi
+  if [[ "$signal_status" == 0 && ( "$status" == 124 || "$status" == 137 ) ]]; then
+    log_error "Git $operation timed out after ${PLUGIN_GIT_COMMAND_TIMEOUT_SECONDS} seconds."
+  fi
+  return "$status"
+}
+
 _plugin_clone_repository() {
   local repo="$1"
   local ref="$2"
@@ -888,15 +1062,13 @@ _plugin_clone_repository() {
   local commit="$4"
   local source_url="https://github.com/$repo.git"
 
-  _plugin_require_command git || return 1
-
   if [[ -n "$commit" ]]; then
-    git clone "$source_url" "$destination" || return 1
-    git -C "$destination" checkout "$commit" --detach || return 1
+    _plugin_git_with_timeout clone clone "$source_url" "$destination" || return 1
+    _plugin_git_with_timeout checkout -C "$destination" checkout "$commit" --detach || return 1
   elif [[ -n "$ref" ]]; then
-    git clone --depth=1 --branch "$ref" "$source_url" "$destination"
+    _plugin_git_with_timeout clone clone --depth=1 --branch "$ref" "$source_url" "$destination"
   else
-    git clone --depth=1 "$source_url" "$destination"
+    _plugin_git_with_timeout clone clone --depth=1 "$source_url" "$destination"
   fi
 }
 
