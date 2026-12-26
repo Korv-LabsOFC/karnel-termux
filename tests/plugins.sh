@@ -973,7 +973,10 @@ test_git_sigint_stops_group_before_staging_cleanup() {
   TEST_SIGINT_RESULT_FILE="$TEST_ROOT/sigint-result"
   TEST_SIGINT_WORKER_PID_FILE="$TEST_ROOT/sigint-pty-worker.pid"
   TEST_SIGINT_WORKER_STATUS_FILE="$TEST_ROOT/sigint-worker-status"
+  TEST_SIGINT_RUNNER_PID_FILE="$TEST_ROOT/sigint-runner.pid"
   TEST_SIGINT_PENDING_PID_WINDOW_FILE="$TEST_ROOT/sigint-pending-pid-window"
+  TEST_SIGINT_PENDING_PID_RELEASE_FILE="$TEST_ROOT/sigint-pending-pid-release"
+  TEST_SIGINT_SIGNAL_SEEN_FILE="$TEST_ROOT/sigint-runner-signal-seen"
   TEST_SIGINT_BASH_ENV_FILE="$TEST_ROOT/sigint-bash-env"
   TEST_SIGINT_DRIVER_SCRIPT="$TEST_ROOT/sigint-driver.sh"
   TEST_SIGINT_STAGING_DIR="$PLUGINS_DIR/.karnel-plugin.sigint-test"
@@ -984,7 +987,9 @@ test_git_sigint_stops_group_before_staging_cleanup() {
   export TEST_SIGINT_GROUP_STATE_FILE TEST_SIGINT_STAGE_PRESENT_FILE
   export TEST_SIGINT_ACTIVITY_BEFORE_FILE TEST_SIGINT_ACTIVITY_AFTER_FILE TEST_SIGINT_RESULT_FILE
   export TEST_SIGINT_WORKER_PID_FILE TEST_SIGINT_WORKER_STATUS_FILE TEST_SIGINT_DRIVER_SCRIPT
-  export TEST_SIGINT_PENDING_PID_WINDOW_FILE TEST_SIGINT_BASH_ENV_FILE
+  export TEST_SIGINT_RUNNER_PID_FILE
+  export TEST_SIGINT_PENDING_PID_WINDOW_FILE TEST_SIGINT_PENDING_PID_RELEASE_FILE
+  export TEST_SIGINT_SIGNAL_SEEN_FILE TEST_SIGINT_BASH_ENV_FILE
   export TEST_SIGINT_STAGING_DIR
   export TEST_SIGINT_STAGING_PATH TEST_SIGINT_REAL_TIMEOUT
   export BASH_ENV="$TEST_SIGINT_BASH_ENV_FILE"
@@ -995,14 +1000,20 @@ test_git_sigint_stops_group_before_staging_cleanup() {
 
   cat >"$TEST_SIGINT_BASH_ENV_FILE" <<'EOF'
 if [[ "$0" == "_" ]]; then
-  trap 'case "$BASH_COMMAND" in
-    "git_pid="*)
+  sigint_test_debug_trap() {
+    case "$BASH_COMMAND" in
+      'git_pid=$!'*)
       if [[ ! -e "$TEST_SIGINT_PENDING_PID_WINDOW_FILE" ]]; then
         : >"$TEST_SIGINT_PENDING_PID_WINDOW_FILE"
-        sleep 1
+        trap 'record_or_cleanup_git_group INT 130; : >"$TEST_SIGINT_SIGNAL_SEEN_FILE"' INT
+        while [[ ! -e "$TEST_SIGINT_PENDING_PID_RELEASE_FILE" ]]; do
+          sleep 0.02
+        done
       fi
       ;;
-  esac' DEBUG
+    esac
+  }
+  trap sigint_test_debug_trap DEBUG
 fi
 EOF
   cat >"$fake_bin/timeout" <<'EOF'
@@ -1057,6 +1068,19 @@ if [[ "$restored_int_trap" != "$expected_int_trap" || "$old_int_handler_invoked"
     "$expected_int_trap" "$restored_int_trap" "$old_int_handler_invoked" >&2
 fi
 trap - INT
+
+for process_pid in "$(cat "$TEST_SIGINT_RUNNER_PID_FILE")" "$(cat "$TEST_SIGINT_TIMEOUT_PID_FILE")"; do
+  if [[ -r "/proc/$process_pid/stat" ]]; then
+    IFS= read -r process_stat <"/proc/$process_pid/stat" || process_stat=""
+    process_rest="${process_stat##*) }"
+    read -r process_state _ <<<"$process_rest"
+    if [[ "$process_state" != Z && "$process_state" != X ]]; then
+      printf 'Git runner or timeout still live after helper returned: pid=%s state=%s\n' \
+        "$process_pid" "$process_state" >&2
+      exit 1
+    fi
+  fi
+done
 
 git_pid="$(cat "$TEST_SIGINT_GIT_PID_FILE")"
 if assert_no_live_process_group "$git_pid"; then
@@ -1251,6 +1275,8 @@ try:
                         f"timeout={timeout_pgid}, runner={runner_pgid}, "
                         f"git={git_pgid}, git_child={child_pgid}"
                     )
+                with open(os.environ["TEST_SIGINT_RUNNER_PID_FILE"], "w", encoding="ascii") as handle:
+                    handle.write(f"{runners[0]}\n")
                 ready = True
                 break
         except (FileNotFoundError, ProcessLookupError, ValueError, OSError):
@@ -1259,8 +1285,19 @@ try:
     if not ready:
         raise RuntimeError("PTY fixture did not reach a verified foreground/Git-group state")
 
-    # VINTR targets the foreground driver; its trap relays SIGINT to timeout's group.
+    # VINTR targets the foreground driver; its trap relays SIGINT to the runner PID.
     os.write(master_fd, b"\x03")
+    signal_seen_path = os.environ["TEST_SIGINT_SIGNAL_SEEN_FILE"]
+    release_path = os.environ["TEST_SIGINT_PENDING_PID_RELEASE_FILE"]
+    signal_deadline = time.monotonic() + 5
+    while time.monotonic() < signal_deadline and not os.path.exists(signal_seen_path):
+        drain(0.05)
+    if not os.path.exists(signal_seen_path):
+        with open(release_path, "wb"):
+            pass
+        raise RuntimeError("runner did not record SIGINT while the Git PID was pending")
+    with open(release_path, "wb"):
+        pass
     result_path = os.environ["TEST_SIGINT_RESULT_FILE"]
     deadline = time.monotonic() + 15
     while time.monotonic() < deadline and not os.path.exists(result_path):
